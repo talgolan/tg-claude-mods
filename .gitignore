@@ -1,1 +1,7 @@
 .DS_Store
+# Engine-written per-mod type files and manual-test logs (rule 26).
+**/.claude-plugin/types/
+logs/
+*.log
+# Runtime data a mod writes under its own root (rules: coverage log).
+mods/*/coverage.jsonl
