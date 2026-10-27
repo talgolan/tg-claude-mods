@@ -88,3 +88,52 @@ around a security plugin; record the limit instead.
 
 `context` entries: none empty; past 100,000 characters (200,000 together) the
 model reads a head and a path. *types*
+
+## 4. Guards (hooks that refuse)
+
+- **Fail closed.** A guard that throws, returns the wrong shape or overruns its
+  budget lets the call through. Write every guard with a handler:
+  `on('tool.call', { tool: 'Bash' }, guard).catch(($, e, next) => next.called ? next(e) : { deny: '<mod>: guard failed' })`.
+  *types (reference.md)*
+- **Judge before `next`.** After `next(e)` the tool has already run; a deny then
+  only withholds the result ("`<tool>` ran, and a plugin withheld its result").
+  *types*
+- **Name the rule and the fix in the deny reason.** The model reads the reason
+  as the tool's error; a bare "blocked" makes it retry blind.
+- **Match command words, not substrings.** `playwright` as a substring also
+  catches `rg playwright src/` and `bun add puppeteer`. Split on `&&`, `;`,
+  `|` and check the first word of each part (after a `bunx`/`npx`). A deny-list
+  on spellings still leaks (`env rm`, a script that calls the tool): accept it
+  and say so, or use an allow-list.
+- **Hook the event that sees every path.** Agent-model rules belong on
+  `agent.spawn` (`e.model`), not the `Agent` tool: a workflow script's `agent()`
+  never goes through the Agent tool. *types*
+- **Agent tool input fields** (*types*): `model?: "sonnet" | "opus" | "haiku" | "fable"`,
+  `subagent_type`, `prompt`. **Skill:** `skill: string`. **Bash:** `command: string`.
+
+## 5. State, files and logs
+
+- **Module variables reset on every reload** (each edit reloads the mod). Keep
+  anything that must survive in `$.state` (session) or `$.store` (across
+  sessions), declared in the contract. *types*
+- **Write with `update($, ref, fn)`**: it reads, writes with `ifVersion` and
+  retries on a miss, so two parallel hook calls both land. *types*
+- **Key per-loop state by `agentId`** (`main` when absent). Every event inside a
+  subagent carries its `agentId`. *types*
+- **`$.fs` has `read` and `write`, no append.** Appending is read, add, write the
+  whole file. *types*
+- **`$.fs.read` rejects a missing file and a file over 4 MiB.** Treat missing as
+  empty, and cap any log you append to (we keep the newest 2,000 lines), or it
+  will one day stop reading with no error you see. *types*
+- **Use absolute paths: `${$.plugin.root}/...`.** A relative path resolves
+  against whatever repo the session has open, and the types do not say `~` is
+  expanded. *types*
+- **Gitignore what a mod writes at runtime**, in the repo `.gitignore`:
+  `**/.claude-plugin/types/` (engine-written), `logs/`, `*.log`, and any data
+  file under `mods/*/`. Check each pattern with `git check-ignore -v <path>` on
+  a throwaway file: our first `.claude-plugin/types/` matched only at the root.
+  *measured*
+- **Surfacing a problem to the person:** `$.ui.toast(text)` (transient) and
+  `$.ui.status(text)` (stays until cleared with `undefined`). `$.ui.notice`
+  only adds a line under an open tool call's dialog; it cannot announce
+  anything from `session.start`. *types*
