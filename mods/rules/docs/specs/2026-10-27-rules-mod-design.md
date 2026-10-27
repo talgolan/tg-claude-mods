@@ -365,3 +365,76 @@ real data instead of this guess.
 
 Not verified: that 40,000 is the right distance (no data on how fast rules
 fade); that 4 chars per token holds for code-heavy tool output.
+
+## Testing
+
+Three layers. Each catches what the one before cannot.
+
+### 1. Static checks (every change)
+
+| Check | Command | Catches |
+|---|---|---|
+| Manifest and module | `claude plugin validate mods/rules` | what the engine would refuse at load (e.g. a helper taking `$` not declared at top level, seen in the probe) |
+| Types | `tsc -p mods/rules` (engine-written `tsconfig.json`) | wrong field names on events, wrong `$.state` contract |
+
+Both exit 0 before any commit. Pinned TS 6.0.3 per #675; the probe ran 7.0.2,
+which the types file accepts (5.4+), so either is acceptable here.
+
+### 2. Unit tests (`claude plugin test mods/rules`)
+
+`mods/rules/tests/rules.test.ts`, using `test`, `expect`, `mock` from
+`claude-code/testing`. Test hooks stand for the engine beneath the mod.
+`$.fs.read` / `$.fs.write` are answered by `on('fs.read')` / `on('fs.write')`
+hooks over an in-memory map, so no test touches disk.
+
+Expected values are written out by hand in each test (the card text, a deny
+string, a count), never computed with the mod's own helpers.
+
+| # | Behaviour | Test raises | Expects |
+|---|---|---|---|
+| U1 | card on every user message | `$.prompt.submit({ text: 'hi' })` | result `context` contains the card text |
+| U2 | card at subagent spawn | `$.agent.spawn({ prompt: 'task', ... })` | the prompt passed down starts with the card, then `task` |
+| U3 | first tool call in a new loop gets the card | `$.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })` | result `context` contains the card |
+| U4 | no card below threshold | 2nd call on `a1`, engine result `text` of 1,000 chars | no card in `context` |
+| U5 | card at threshold | calls on `a1` whose `text` sums past 40,000 | card on the call that crosses it, and not on the next one |
+| U6 | counts are per loop | 40,001 chars on `a1`, then 1 call on `a2` | `a2`'s first call gets the card (its own count), `a1` count unaffected |
+| U7 | user message resets `main` only | `main` at 39,000, then `prompt.submit` | `main` back to 0; `a1` count unchanged |
+| U8 | deny adds nothing | engine answers a call with `{ deny }` | no `context` on it; count unchanged |
+| U9 | browser block | `Bash` `playwright test` | `{ deny }` naming the rule and the fix; engine hook never ran |
+| U10 | browser block does not catch app code | `Bash` `bun run build` | passes through |
+| U11 | fable block | `Agent` with `model: 'fable'` | `{ deny }` naming `opus`/`sonnet` |
+| U12 | other models pass | `Agent` with `model: 'opus'` | passes through |
+| U13 | coverage line on loop end | `turn.start` + one call + `turn.complete` for `a1` | `coverage.jsonl` map holds one JSON line, `uncovered: false` |
+| U14 | uncovered loop flagged | `turn.start` + `turn.complete`, no call, no spawn | line has `uncovered: true`; a toast was raised |
+| U15 | log cap | log pre-seeded with 2,000 lines, one more loop ends | file has 2,000 lines; the oldest is gone, the newest is last |
+| U16 | state survives a reload | seed `state.get` for `rules.chars` with `{ a1: 39,000 }`, one 2,000-char call | card arrives (count read from state, not a module variable) |
+
+Each test is shown failing before its code exists, then passing (CLAUDE.md:
+tests must be able to fail).
+
+### 3. Live session checks (things only the real engine can show)
+
+These repeat the probe method: a subagent is not told the marker text and must
+quote it back. Run with the real card, using one card line as the marker.
+
+| # | Question | How |
+|---|---|---|
+| L1 | card reaches main on a user message | ask the main loop to quote card rule 1 verbatim from its context |
+| L2 | card reaches a plain subagent at spawn and after tool calls | spawn one, ask it to quote rule 1 from its task and from after `pwd` |
+| L3 | card reaches an ordinary workflow agent | one-agent `Workflow` run, same question |
+| L4 | `turn.start` and `turn.complete` fire for a forked skill agent | run `/code-review low` on a scratch repo; read `coverage.jsonl` for a line with that agent's id |
+| L5 | the toast appears for an uncovered loop | same run; read `coverage.jsonl` for `uncovered` or `callsBeforeCard > 0` |
+| L6 | hard blocks fire in a session | ask the main loop to run `bunx playwright --version`; expect the deny text |
+
+L4 decides whether the coverage log sees forks at all. If it fails, the
+known-limit section must say the log cannot see forks, and the limit becomes
+silent again; that outcome goes back to the user.
+
+Each L check that needs the person (L5's toast is visible only to them) is
+handed over as `scripts/manual-test-rules.zsh` per card rule 26, logging to
+`logs/`. The person answers y/n in the script; Claude reads the log.
+
+### Done means
+
+Static checks exit 0, U1-U16 pass, L1-L6 pass or each failure is written into
+this spec with what it means. Not done: any check skipped without saying so.
