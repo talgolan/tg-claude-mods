@@ -170,9 +170,10 @@ probed as a way to close it and is blocked here.
 
 `prompt.compose`: **blocked in this environment.** On load the engine reported:
 "rules-probe: its prompt.compose hook was skipped. "<security plugin>" runs
-first and sent the event on past it." The main loop's system prompt carried no
+first and sent the event on past it." (`<security plugin>` is an organization
+security plugin that runs ahead of user mods; its name is left out here.) The main loop's system prompt carried no
 compose marker. The system-prompt path cannot be used here unless whoever owns
-`<security plugin>` allows it; the mod must not try to route around it.
+the organization's security plugin allows it; the mod must not try to route around it.
 
 Subagent `tool.call` `context`: **confirmed for a plain subagent.** A
 `general-purpose` subagent ran `pwd` and quoted back
@@ -256,12 +257,12 @@ block.
 
 Conclusion for forked skill agents on this machine: the tool-call card is the
 only path that reaches them. Of the four injection hooks probed, two are blocked
-by `<security plugin>` (`prompt.compose`, `skill.prompt`) and two work
+by the security plugin (`prompt.compose`, `skill.prompt`) and two work
 (`agent.spawn`, `tool.call`).
 
 ## Known limit: forked skill agents and Code Review-style workflows (accepted by user 2026-10-27)
 
-On this machine `<security plugin>` blocks `prompt.compose` and
+On this machine an organization security plugin blocks `prompt.compose` and
 `skill.prompt`, and a forked skill agent (`/code-review` and similar) raises no
 `agent.spawn`. Such an agent gets the card only through `tool.call` `context`,
 so:
@@ -276,7 +277,7 @@ not at spawn. Accepted by the user 2026-10-27 instead of denying such spawns.
 
 Most exposed: forked skills that edit files on their first call
 (`/code-review --fix`, `/simplify`). Accepted rather than closed; the user chose
-not to add a deny-first-call retry. Re-open if `<security plugin>` ever lets
+not to add a deny-first-call retry. Re-open if the security plugin ever lets
 `skill.prompt` through.
 
 ## Coverage log (makes the known limit visible)
