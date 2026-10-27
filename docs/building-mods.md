@@ -24,3 +24,32 @@ when the Claude Code version changes.
   prompts are "a fixed placeholder"; a probe showed an ordinary workflow
   agent's prompt is rewritable. Only Code Review-style runs match the warning.
   When a decision rests on a type comment, probe it. *measured*
+
+## 2. File layout and validator rules
+
+A mod is three files, four if it keeps state:
+
+```
+mods/<name>/.claude-plugin/plugin.json   { "name", "version", "description" [, "types"] }
+mods/<name>/hooks/hooks.json             { "modules": ["./register.ts"] }
+mods/<name>/hooks/register.ts            export const register: Register = (on, options) => { ... }
+mods/<name>/types/index.d.ts             interface PluginState { <name>: { ... } } (only with $.state)
+```
+
+`plugin.json` names the contract as `"types": "./types/index.d.ts"`. *types*
+
+Validator rules that bit us:
+
+- **A function that receives `$` must be declared at the top level of the
+  module** (a `function` declaration, or a `const` bound to one). A helper
+  defined inside `register` fails `claude plugin validate` with "$ is passed to
+  "log", which is not a function declared at the top of this file". *measured*
+- **Type `$` as `EngineInterface`**, imported from `'claude-code'`. Deriving it
+  from `Parameters<...>` of `on` is unreadable and unnecessary. *types*
+- **Every `$.state` key the module names must be declared in the contract**,
+  or validate refuses it. *types*
+- **`validate` warnings about README, LICENSE and icon are marketplace-only**
+  (`--profile directory` makes them errors). They do not block a local mod.
+  *measured*
+- **No DOM, no Node, no `eval`** in the hooks module. Everything outside goes
+  through `$` (`$.fs`, `$.process`, `$.model`, ...). *types*
