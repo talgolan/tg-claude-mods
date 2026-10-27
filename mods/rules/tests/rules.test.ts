@@ -1,6 +1,7 @@
 import type { On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
+import { guardFailed } from '../hooks/register'
 
 // Hand-written expectations: the card as the mod must inject it, tags stripped.
 const CARD_MD = 'RULES\n1. Ask. [CLAUDE.md]\n'
@@ -215,4 +216,86 @@ test('U16 count read from state survives a reload', async ($, on) => {
 
   expect(hasCard(small)).toBe(false)
   expect(hasCard(crossing)).toBe(true)
+})
+
+const BROWSER_DENY = 'rules 18: no browser automation on this machine. Verify with tests, logs or HTTP requests instead.'
+const FABLE_DENY = 'rules 19: never the fable alias. Use model opus or sonnet.'
+
+// Records whether the engine stand-in ran, so a deny is shown to stop the call.
+function bash(on: On) {
+  const ran: string[] = []
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('tool.call', (_, e) => {
+    ran.push(String(e.tool === 'Bash' ? e.command : e.tool))
+    return { result: {}, text: 'ok' }
+  })
+  return ran
+}
+
+const BLOCKED = [
+  'playwright test',
+  'bunx playwright --version',
+  'npx --yes puppeteer',
+  'ls && gsd-browser open x',
+  'echo a | chrome-devtools',
+  '  playwright',
+]
+const ALLOWED = ['bun run build', 'rg playwright src/', 'bun add puppeteer', 'env X=1 playwright']
+
+test('U9 browser commands are denied before they run', async ($, on) => {
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on)
+  const ran = bash(on)
+  await $.session.start(START)
+
+  for (const command of BLOCKED) {
+    const r = await $.tool.call({ tool: 'Bash', command })
+    expect(r).toEqual({ deny: BROWSER_DENY })
+  }
+  expect(ran).toEqual([])
+})
+
+test('U10 other commands pass', async ($, on) => {
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on)
+  const ran = bash(on)
+  await $.session.start(START)
+
+  for (const command of ALLOWED) await $.tool.call({ tool: 'Bash', command })
+
+  expect(ran).toEqual(ALLOWED)
+})
+
+test('U17b browser block holds with card.md missing', async ($, on) => {
+  disk(on, new Map())
+  engine(on)
+  const ran = bash(on)
+  await $.session.start(START)
+
+  const r = await $.tool.call({ tool: 'Bash', command: 'playwright test' })
+
+  expect(r).toEqual({ deny: BROWSER_DENY })
+  expect(ran).toEqual([])
+})
+
+test('U11 fable spawn denied, U12 opus passes', async ($, on) => {
+  const box = await ready($, on)
+
+  // Measured: a test's $.agent.spawn resolves { deny } rather than rejecting.
+  const fable = await $.agent.spawn({ ...SPAWN, model: 'fable' })
+  expect(fable).toEqual({ deny: FABLE_DENY })
+  const opus = await $.agent.spawn({ ...SPAWN, model: 'opus' })
+
+  expect(box.spawned.length).toBe(1)
+  expect(opus.agentId).toBe('a1')
+})
+
+test('U9b guard handler fails closed', () => {
+  const e = { tool: 'Bash', command: 'x' }
+  const open = Object.assign(() => 'passed', { called: false })
+  const done = Object.assign(() => 'replayed', { called: true })
+
+  expect(guardFailed(undefined as never, e as never, open as never)).toEqual({ deny: 'rules: guard failed' })
+  expect(guardFailed(undefined as never, e as never, done as never)).toBe('replayed')
 })
