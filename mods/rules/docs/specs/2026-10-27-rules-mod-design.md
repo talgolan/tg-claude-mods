@@ -46,37 +46,21 @@ Order: grouped by phase (before coding, coding, shell and tools, finishing).
 The costliest-to-forget rules sit at the edges: reproduce and verify first,
 run-and-paste-output last. Edge placement is a heuristic, not measured.
 
-```
-RULES (every message)
-1. A rule here is unclear, or two conflict: stop and ask which applies. Never pick silently.
-2. Reproduce a failure before fixing it. [CLAUDE.md]
-3. Verify APIs, flags, keys in source. No recall. [CLAUDE.md]
-4. Ambiguous: ask one specific question. [CLAUDE.md]
-5. New dependency: stop and ask. [CLAUDE.md]
-6. Search for an existing helper before writing one. [CLAUDE.md]
-7. Simplest solution. No over-engineering. [CLAUDE.md]
-8. Smallest diff. No drive-by refactors; mention, don't fix. [CLAUDE.md]
-9. Widening a validated range: grep whole repo for the old constraint. [#342]
-10. Tests must be able to fail. Never weaken or skip one. [CLAUDE.md]
-11. Bug fix gets a test that fails before, passes after. [CLAUDE.md]
-12. Auth, crypto, secrets, SQL, input: minimum code, flag for review. [CLAUDE.md]
-13. Every component logs enough to debug it from the log alone: inputs, decisions, errors with context. Structured lines, not print noise. Logging is part of done, not an extra. [user 2026-10-27]
-14. Copied bash block: hazard-scan first (bare cp/mv/rm, stdin, chained git). [#42]
-15. Shell is zsh: no word-split of $VAR; one irreversible step per call. [#551]
-16. \cp \mv \rm, never bare; </dev/null on anything that may prompt. [CLAUDE.md]
-17. Capturing CLI output: NO_COLOR=1, never post-filter ANSI. [CLAUDE.md]
-18. No browser automation. Verify UI by tests, logs, HTTP. [#621]
-19. Subagents: latest models only; never the fable alias. [#515, #518]
-20. Preferred stack: bun, SvelteKit 3, TS 6.0.3, shadcn-svelte; rg fd sd jq bat. [#675, #677]
-21. Prose: no AI-slop phrases, 2-3 em dashes max. [CLAUDE.md]
-22. Memory files: <type>-<slug>.md. Write engrim records for decisions. [CLAUDE.md]
-23. Long docs to disk piece by piece; commit each on non-default branch. [#387]
-24. Spec or plan: /caveman:caveman-review, apply findings, then ask approval. [#572]
-25. Commit or push only when asked. [system]
-26. Human testing: hand over a script, scripts/manual-test-<topic>.zsh (#!/bin/zsh, set -eu), never commands to copy/paste. It logs every step, output, exit code and y/n answer to logs/manual-test-<topic>-<YYYYmmdd-HHMMSS>.log (logs/ in .gitignore; add it if missing), ending PASS or FAIL even on error (trap EXIT). Human only says done; read the log yourself, never ask them to paste output. UI checks: script opens the URL and asks y/n. [user 2026-10-27]
-27. Close with what changed, verified, assumed, unsure. [CLAUDE.md]
-28. Run build, tests, linter. Paste real output before claiming done. [CLAUDE.md]
-```
+The card text lives in `mods/rules/card.md` (decided 2026-10-27), the one copy.
+It is not repeated here, so the spec cannot drift from it. Edit the rules there.
+
+Loading: `register.ts` reads it with `$.fs.read(`${$.plugin.root}/card.md`)` in
+`session.start`, strips each trailing source tag (` [...]` at line end), and
+keeps the result in a module variable. A reload re-runs `session.start`, so an
+edit to `card.md` takes effect on the next reload with no code change. If the
+read fails, the mod injects nothing and says so twice: a `$.ui.toast` once, and
+a `$.ui.status` line (`rules: card.md missing, no rules injected`) that stays
+until a reload reads the card. A missing card must be loud, never a silent
+no-op. The hard-block hooks do not depend on the card and keep running.
+(`$.ui.notice` cannot do this: it only adds a line under an open tool call's
+dialog, and `session.start` has none.)
+
+Size of `card.md` as extracted 2026-10-27: 388 words, 2,529 bytes with tags.
 
 Decided 2026-10-27: hooked rules stay on the card, shortened. A hook fires only
 after the attempt, and covers spellings, not intent (18 and 19 also reach MCP
@@ -231,8 +215,8 @@ Net coverage measured on this machine:
 
 Remaining gap: a Code Review-style workflow agent, if its prompt really is
 fixed, that makes no tool call; and any agent whose spawn message was compacted
-away and which makes no tool call afterwards. **Open, needs the user:** deny
-Code Review-style workflow spawns, or accept them into the known limit.
+away and which makes no tool call afterwards. Code Review-style workflows were
+accepted into the known limit by the user, 2026-10-27 (see that section).
 
 `/code-review low` (forked skill, scratch repo with a one-line planted bug): the
 review found the bug and echoed `RULES-PROBE-TOOLCTX-9c1e` but not the spawn
@@ -275,7 +259,7 @@ only path that reaches them. Of the four injection hooks probed, two are blocked
 by `<security plugin>` (`prompt.compose`, `skill.prompt`) and two work
 (`agent.spawn`, `tool.call`).
 
-## Known limit: forked skill agents (accepted by user 2026-10-27)
+## Known limit: forked skill agents and Code Review-style workflows (accepted by user 2026-10-27)
 
 On this machine `<security plugin>` blocks `prompt.compose` and
 `skill.prompt`, and a forked skill agent (`/code-review` and similar) raises no
@@ -285,6 +269,10 @@ so:
 1. its first tool call runs without the card (only the two hard-block hooks
    apply to it);
 2. a fork that makes no tool call never sees the card.
+
+The same limit covers Code Review-style workflow agents, whose prompt the types
+say cannot be rewritten (untested): they get the card on their first tool call,
+not at spawn. Accepted by the user 2026-10-27 instead of denying such spawns.
 
 Most exposed: forked skills that edit files on their first call
 (`/code-review --fix`, `/simplify`). Accepted rather than closed; the user chose
@@ -402,6 +390,8 @@ string, a count), never computed with the mod's own helpers.
 | U9b | guard fails closed | the guard's `.catch` handler, exported as a named top-level function, called with `next.called` false | `{ deny }`, not a pass. Unverified: how to raise a real throw inside the guard from a test; the handler itself is what decides fail-closed |
 | U13 | coverage line on turn end | `turn.start` + one call + `turn.complete` for `a1` | `coverage.jsonl` map holds one JSON line, `uncovered: false` |
 | U14 | uncovered loop flagged | `turn.start` + `turn.complete`, no call, no spawn | line has `uncovered: true`; the test's `on('ui.toast')` hook was called once (`ui.toast` is a hookable `$` call, verified in the types) |
+| U17 | missing card is loud | `fs.read` of `card.md` rejects; then `prompt.submit` | no card in `context`; the test's `ui.toast` and `ui.status` hooks each called with text naming `card.md`; a browser command is still denied |
+| U18 | source tags stripped | `card.md` answered with a line ending ` [CLAUDE.md]` | injected card has that line without the tag |
 | U15b | first write, no file | `fs.read` rejects as missing | file written with one line |
 | U15 | log cap | log pre-seeded with 2,000 lines, one more turn ends | file has 2,000 lines; the oldest is gone, the newest is last |
 | U16 | state survives a reload | seed `state.get` for `rules.chars` with `{ a1: 39,000 }`, one 2,000-char call | card arrives (count read from state, not a module variable). Unverified: that seeding `state.get` works for this shape; the example does it for another. Confirm on the first run |
@@ -433,5 +423,5 @@ handed over as `scripts/manual-test-rules.zsh` per card rule 26, logging to
 
 ### Done means
 
-Static checks exit 0, U1-U16 (with U2b, U9b, U15b) pass, L1-L6 pass or each failure is written into
+Static checks exit 0, U1-U18 (with U2b, U9b, U15b) pass, L1-L6 pass or each failure is written into
 this spec with what it means. Not done: any check skipped without saying so.
