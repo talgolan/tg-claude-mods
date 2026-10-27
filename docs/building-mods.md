@@ -186,3 +186,36 @@ subagent tokens. *measured*
   `$.turn.start`, `$.turn.complete`. *types*
 - **Live checks** for what only a real session shows: reuse the probe method
   with a real line of the mod's own output as the marker.
+
+## 8. Repo, publishing and process
+
+- **This repo is a marketplace.** `.claude-plugin/marketplace.json` at the
+  root lists a mod once it works: `{ "name": "<mod>", "source": "./mods/<mod>" }`.
+  Install line: `/plugin install <mod> --marketplace talgolan/tg-claude-mods`.
+  The repo is private. *types (reference.md), measured (validate)*
+- **Develop from the folder:** `claude --plugin-dir mods/<name>` loads it for
+  one session and reloads on save. A marketplace added as a folder
+  (`claude plugin marketplace add <folder>`) is read in place; `/reload-plugins`
+  picks up edits. *types (reference.md)*
+- **Before any push, scan for what should not travel:** keys and tokens, and
+  also employer-internal names. Our spec quoted an internal security plugin by
+  name in engine messages; it had to be generalized, and because the name was
+  already in an early commit, the tip fix alone was not enough. Scan the
+  history (`git log -p`), not just the tree. *measured*
+- **Design work happens in a spec at `mods/<name>/docs/specs/`**, written and
+  committed one section at a time on a branch, reviewed with
+  `/caveman:caveman-review` and approved before any code.
+- **Verify every name in a spec against the types before relying on it.** In
+  this project three calls were wrong on first draft: `$.ui.notice` from
+  `session.start`, a `~/` path for `$.fs`, and the fable block on the `Agent`
+  tool. Each was caught by reading the types or by review, never by guessing.
+
+## 9. Open questions (re-check when they matter)
+
+- Whether `turn.start` and `turn.complete` fire for forked skill agents. Docs
+  say "main's or a subagent's"; not yet seen for a fork.
+- Whether a Code Review workflow at `medium` or above has a fixed placeholder
+  prompt (`agent.spawn` rewrite ignored). Untested.
+- How compaction treats an agent's spawn message: if it is dropped, the
+  spawn-time text goes with it.
+- Whether `$.fs` expands `~`. Undocumented; use `$.plugin.root`.
