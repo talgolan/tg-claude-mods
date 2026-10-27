@@ -137,3 +137,52 @@ model reads a head and a path. *types*
   `$.ui.status(text)` (stays until cleared with `undefined`). `$.ui.notice`
   only adds a line under an open tool call's dialog; it cannot announce
   anything from `session.start`. *types*
+
+## 6. Probing: how to find out what really happens
+
+Use a throwaway probe mod before a design depends on an engine behaviour. The
+method that worked:
+
+1. **Write the probe in the session's mods folder**, not the repo. Loading the
+   `plugin-authoring` skill names that folder; the first write there makes the
+   engine ask the person once whether to turn on mods written this session.
+   Only the person can answer. Edits load when the turn ends, so a probe's
+   effect is visible from the next turn on.
+2. **One distinct marker per path** (`PROBE-SPAWN-4b8d`, `PROBE-TOOLCTX-9c1e`),
+   so an answer says which path delivered it.
+3. **Never tell the test agent the marker.** Ask it to quote every line that
+   starts with `Probe marker:` from each place (system prompt, task message,
+   after a tool call). A marker it quotes can only have come from its context.
+4. **Log from the hooks to a file** (`/tmp/<probe>.log`) when the agent cannot
+   be asked directly: a review agent reports findings, not what it read. Clear
+   the log before each run. Have the marker text ask to be echoed at the end of
+   the agent's output.
+5. **Read the engine's skip notices**: a hook passed over by another plugin
+   shows up only as a one-line notice.
+6. **Clean up** the probe mod and its scratch files when done, after listing
+   them.
+
+Probe cost here: each subagent probe ran in about 8 seconds and about 28k
+subagent tokens. *measured*
+
+## 7. Testing a mod
+
+- **Static, on every change:** `claude plugin validate mods/<name>`, then
+  `tsc -p mods/<name>`. The engine writes the mod's `tsconfig.json` and type
+  files only after the mod has loaded once (`claude --plugin-dir mods/<name>`);
+  before that, use an outside tsconfig whose `include` lists the skill's
+  `claude-code.d.ts` and the mod's `hooks/`. *measured*
+- **Check tsc really read your file:** `tsc -p . --listFilesOnly`. And never
+  pipe a check through `|| true`: it hides the exit code. *measured*
+- **Unit tests:** `claude plugin test mods/<name>` runs `*.test.ts` with
+  `test`, `expect`, `mock` from `claude-code/testing`. The test's own hooks
+  stand for the engine beneath the mod; nothing else runs below. *types*
+- **Every `$` call is an event a test can answer:** `on('fs.read')`,
+  `on('fs.write')`, `on('ui.toast')`, `on('state.get')`. That is how a test
+  keeps files in memory and observes toasts. `mock` covers `clock`, `store`,
+  `env`, `session`. *types*
+- **A test's `$` raises events directly:** `$.prompt.submit`, `$.agent.spawn`,
+  `$.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })`,
+  `$.turn.start`, `$.turn.complete`. *types*
+- **Live checks** for what only a real session shows: reuse the probe method
+  with a real line of the mod's own output as the marker.
