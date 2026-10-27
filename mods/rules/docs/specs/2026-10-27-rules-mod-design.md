@@ -19,7 +19,7 @@ never forgotten because nothing triggered it.
    since the loop's last card, for long autonomous runs where no user message
    arrives. Changed 2026-10-27 from "every N tool calls": distance in context,
    not call count, is what pushes the rules out of view.
-4. Budget: under 1000 tokens per message in total. The card (v4, 28 rules)
+4. Budget: under 1000 tokens per message in total. The card (v6, 28 rules)
    measures 389 words / 2533 bytes with source tags, about 630 tokens (byte
    estimate, not tokenized).
 
@@ -86,13 +86,23 @@ Open: none on size; the card is under the 1000-token budget.
 
 ## Hard-block hooks (decided 2026-10-27)
 
-All are `tool.call` hooks returning `{ deny: reason }`. Each reason names the
-rule and the fix, so the model learns instead of retrying blind.
+Each returns `{ deny: reason }`. Each reason names the rule and the fix, so the
+model learns instead of retrying blind.
 
-| Hook | Tool | Denies | Fix named in the reason |
+| Hook | Event | Denies | Fix named in the reason |
 |---|---|---|---|
-| browser | `Bash` | `gsd-browser`, `playwright`, `puppeteer`, `chrome-devtools` | verify with tests, logs, HTTP |
-| fable-alias | `Agent` | `model === 'fable'` | use `opus` or `sonnet` |
+| browser | `tool.call`, `{ tool: 'Bash' }` | a command word (first word of the command or of any `&&`/`;`/`\|` segment, after an optional `bunx`/`npx`) that is `gsd-browser`, `playwright`, `puppeteer` or `chrome-devtools` | verify with tests, logs, HTTP |
+| fable-alias | `agent.spawn` | `e.model === 'fable'` | use `opus` or `sonnet` |
+
+`fable-alias` is on `agent.spawn`, not the `Agent` tool: a workflow script's
+`agent()` never goes through the Agent tool, and `agent.spawn` sees both.
+
+Command-word matching, not substring: `rg playwright src/` (reading code) and
+`bun add puppeteer` (adding a dependency, rule 5's business) must pass.
+
+Both guards fail closed. Per the skill reference, a guard is written
+`on(...).catch(($, e, next) => next.called ? next(e) : { deny: '<rule>: guard failed' })`.
+Without the handler a guard that throws lets the call through.
 
 Verified in `claude-code.d.ts`: `Agent` input has `model?: "sonnet" | "opus" |
 "haiku" | "fable"`; `Skill` input has `skill: string`; `Bash` input has
@@ -121,14 +131,17 @@ that loop. It is what decision 3 (re-inject after 40,000 characters) needs.
 | Persistence | session only, no `$.store` | A new session starts with the card on its first message, so every count restarts at 0. |
 | Key | `chars: Record<string, number>`, initial `{}` | One count per loop (`main` or an `agentId`). No versioned shape needed yet. |
 | Writes | `update($, chars, m => ({ ...m, [loop]: (m[loop] ?? 0) + (ran.text?.length ?? 0) }))` from the `tool.call` hook | `update` reads, writes with `ifVersion` and retries on a miss, so parallel tool calls both count. A denied call has no `text` and adds 0. |
-| Reset to 0 | `main` in the `prompt.submit` hook; any loop's own count in `tool.call` when it injects the card | Each delivery restarts only the count of the loop it reached. |
+| Reset to 0 | `main` in the `prompt.submit` hook; the new agent's count in `agent.spawn` (from the `agentId` that `next(e)` resolves to, unless `resume` is set); any loop's own count in `tool.call` when it injects the card | Each delivery restarts only the count of the loop it reached. Without the spawn reset, the agent's first tool call sees no count and sends the card a second time. |
 
 Contract, `types/index.d.ts`, named in `plugin.json` as `"types": "./types/index.d.ts"`:
 
 ```ts
 declare module 'claude-code' {
   interface PluginState {
-    rules: { chars: Record<string, number> }
+    rules: {
+      chars: Record<string, number>
+      seen: Record<string, { card: boolean; callsBeforeCard: number }>
+    }
   }
 }
 ```
@@ -145,7 +158,8 @@ The count is per loop: `chars: Record<string, number>`, keyed by `agentId`, with
 
 ## Subagents (decided 2026-10-27)
 
-Requirement, user-stated: no subagent runs without the rules.
+Requirement, user-stated: no subagent runs without the rules. Amended
+2026-10-27: forked skill agents are an accepted known limit (see that section).
 
 `prompt.submit` `context` reaches only the main conversation, so subagents need
 their own paths. Two, both verified in `claude-code.d.ts`:
@@ -163,32 +177,10 @@ Path 2 is the backstop for the spawns path 1 cannot rewrite, per the types:
 - resumed runs and teammates woken from disk (`resume` set): "a changed content
   key is ignored".
 
-Gap left, stated rather than hidden: a subagent in one of those two cases that
-makes no tool call at all never sees the card. It can't break a tool rule, but
-it can break a prose or process rule in its answer. That answer goes back to the
-main loop, which has the card. No further hook was found that reaches such an
-agent; re-check if the API adds one.
-
-Unverified: that `tool.call` `context` on a subagent's call reaches that
-subagent's model and not the main loop's. The types say "what the model reads
-after the tool's result"; the testing section must prove it.
-
-### Closing the zero-tool-call gap (user: gap not acceptable, 2026-10-27)
-
-Candidate, not yet decided: a `prompt.compose` hook appends the card as a
-`session` section of the system prompt. The types say it "fires when the engine
-renders a system prompt", and the trait list includes `teammate`, which suggests
-it renders for agents other than main. If it fires for every subagent's prompt,
-including workflow and resumed ones, the card is in every loop's system prompt
-from its first turn and the gap closes.
-
-Not verified: the types do not say whether a subagent's system prompt goes
-through `prompt.compose`, and `PromptComposeInput` carries no `agentId`. Needs a
-probe in a real session before the spec relies on it.
-
-Fallback if the probe fails: deny, in `agent.spawn`, the spawns whose prompt
-cannot be rewritten (workflow placeholder, `resume` set). That closes the gap
-but blocks Code Review-style workflows and agent resumes outright.
+The probes below settled most of this: resumed agents keep the card from their
+spawn message, and ordinary workflow agents are rewritable. The gap that remains
+is listed under "Remaining gap". A system-prompt path (`prompt.compose`) was
+probed as a way to close it and is blocked here.
 
 ### Probe results (2026-10-27, throwaway mod `rules-probe`)
 
@@ -212,9 +204,8 @@ marker again after `pwd`. No other plugin passed `agent.spawn` on past ours.
 Path 1 works for this case.
 
 Resumed subagent (SendMessage to the finished second probe agent):
-`agent.spawn` marker **absent** from the resume message (`RESUME-MSG: none`),
-as the types predicted; `tool.call` marker **present** after its `pwd`. So a
-resumed agent gets the card through path 2 only.
+`agent.spawn` marker absent from the resume message itself, as the types
+predicted; `tool.call` marker present after its `pwd`.
 
 History check (third message, no tools allowed): the resumed agent quoted
 `RULES-PROBE-SPAWN-4b8d` from its original task message, plus both tool-path
@@ -235,15 +226,13 @@ Net coverage measured on this machine:
 | plain subagent | yes | yes |
 | ordinary workflow agent | yes | yes |
 | resumed subagent | yes (kept in history from spawn) | yes |
+| forked skill agent (`/code-review` and similar) | **no** (no `agent.spawn` raised) | yes |
 | Code Review-style workflow | untested | untested |
 
-Remaining gap: a Code Review-style agent, if its prompt really is fixed, that
-makes no tool call. Plus any agent whose spawn message was compacted away and
-which makes no tool call afterwards. Decision pending on the first.
-
-Consequence for the zero-tool-call gap: the system-prompt fix is unavailable,
-so the remaining way to close it is the fallback (deny, in `agent.spawn`, any
-spawn whose prompt cannot be rewritten). Decision pending with the user.
+Remaining gap: a Code Review-style workflow agent, if its prompt really is
+fixed, that makes no tool call; and any agent whose spawn message was compacted
+away and which makes no tool call afterwards. **Open, needs the user:** deny
+Code Review-style workflow spawns, or accept them into the known limit.
 
 `/code-review low` (forked skill, scratch repo with a one-line planted bug): the
 review found the bug and echoed `RULES-PROBE-TOOLCTX-9c1e` but not the spawn
@@ -253,8 +242,7 @@ without raising `agent.spawn` (path 1 never fires for it) and gets the card
 through path 2 only. At `low` it started no workflow agents, so the
 placeholder-prompt case is still untested.
 
-Updated coverage row: forked skill agent (`/code-review` and similar): spawn
-card **no** (no `agent.spawn` raised), tool-call card **yes**.
+Recorded in the coverage table above.
 
 ### Hook search for forked skill agents (types only, 2026-10-27)
 
@@ -312,15 +300,21 @@ reached it before its first tool call.
 |---|---|---|
 | loop starts | `turn.start` (observe only) | `agentId` (or `main`), `turnId`, start |
 | card delivered | `agent.spawn`, `prompt.submit`, `tool.call` | which path, the loop's `chars` at that moment (cadence tuning), and whether a tool call had already run in that loop |
-| loop ends | `turn.complete` (fires for every agent end; `agentId`, `turnId`) | tool calls before the card, and `uncovered: true` if the card never arrived |
+| turn ends | `turn.complete` (fires per turn, main's and every agent's; `agentId`, `turnId`) | tool calls before the card, and `uncovered: true` if the card never arrived |
 
 Per-loop flags live in `$.state` beside the counts:
-`seen: Record<string, { card: boolean, callsBeforeCard: number }>`, keyed as
-`calls` is.
+`seen: Record<string, { card: boolean; callsBeforeCard: number }>`, keyed as
+`chars` is, declared in the contract under State.
 
-Output: one JSON line per ended loop, appended to
+Output: one JSON line per ended turn (the main loop has one turn per user
+message), appended to
 `${$.plugin.root}/coverage.jsonl`, via `$.fs.write`
-(no append API exists; the hook reads, appends, writes). Not `~/...`: the types do not say `$.fs` expands `~`, and a relative path would land in whatever repo is open. `$.plugin.root` is absolute. A loop with
+(no append API exists; the hook reads, appends, writes). Not `~/...`: the types do not say `$.fs` expands `~`, and a relative path would land in whatever repo is open. `$.plugin.root` is absolute.
+
+A missing file (the first write ever) is read as empty: `$.fs.read` rejects when
+the file is missing. Writes go through one in-process queue, so two turns ending
+at once cannot both read the old file and lose a line; marked `ponytail:` (one
+process only, a file lock if a second writer ever appears). A turn with
 `callsBeforeCard > 0` or `uncovered: true` also raises `$.ui.toast`, so the
 person sees it the moment it happens, not only in the file.
 
@@ -333,7 +327,7 @@ would one day fail to read and the coverage log would stop without telling
 anyone, the silent failure this section exists to prevent. At about 150 bytes a
 line, 2,000 lines is about 300 KB.
 
-Unknown: how many days 2,000 lines covers, since the daily loop count is not
+Unknown: how many days 2,000 lines covers, since the daily turn count is not
 measured. Check after a week and adjust the number.
 
 Not verified: that `turn.start` and `turn.complete` fire for forked skill
@@ -375,7 +369,7 @@ Three layers. Each catches what the one before cannot.
 | Check | Command | Catches |
 |---|---|---|
 | Manifest and module | `claude plugin validate mods/rules` | what the engine would refuse at load (e.g. a helper taking `$` not declared at top level, seen in the probe) |
-| Types | `tsc -p mods/rules` (engine-written `tsconfig.json`) | wrong field names on events, wrong `$.state` contract |
+| Types | `tsc -p mods/rules` (engine-written `tsconfig.json`, which exists only after the mod has loaded once, e.g. `claude --plugin-dir mods/rules`); before that, an outside tsconfig as the probe used | wrong field names on events, wrong `$.state` contract |
 
 Both exit 0 before any commit. Pinned TS 6.0.3 per #675; the probe ran 7.0.2,
 which the types file accepts (5.4+), so either is acceptable here.
@@ -394,6 +388,7 @@ string, a count), never computed with the mod's own helpers.
 |---|---|---|---|
 | U1 | card on every user message | `$.prompt.submit({ text: 'hi' })` | result `context` contains the card text |
 | U2 | card at subagent spawn | `$.agent.spawn({ prompt: 'task', ... })` | the prompt passed down starts with the card, then `task` |
+| U2b | no double card after spawn | `$.agent.spawn` answered with `agentId: 'a1'`, then one small `tool.call` on `a1` | that call carries no card |
 | U3 | first tool call in a new loop gets the card | `$.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })` | result `context` contains the card |
 | U4 | no card below threshold | 2nd call on `a1`, engine result `text` of 1,000 chars | no card in `context` |
 | U5 | card at threshold | calls on `a1` whose `text` sums past 40,000 | card on the call that crosses it, and not on the next one |
@@ -401,13 +396,15 @@ string, a count), never computed with the mod's own helpers.
 | U7 | user message resets `main` only | `main` at 39,000, then `prompt.submit` | `main` back to 0; `a1` count unchanged |
 | U8 | deny adds nothing | engine answers a call with `{ deny }` | no `context` on it; count unchanged |
 | U9 | browser block | `Bash` `playwright test` | `{ deny }` naming the rule and the fix; engine hook never ran |
-| U10 | browser block does not catch app code | `Bash` `bun run build` | passes through |
-| U11 | fable block | `Agent` with `model: 'fable'` | `{ deny }` naming `opus`/`sonnet` |
-| U12 | other models pass | `Agent` with `model: 'opus'` | passes through |
-| U13 | coverage line on loop end | `turn.start` + one call + `turn.complete` for `a1` | `coverage.jsonl` map holds one JSON line, `uncovered: false` |
-| U14 | uncovered loop flagged | `turn.start` + `turn.complete`, no call, no spawn | line has `uncovered: true`; a toast was raised |
-| U15 | log cap | log pre-seeded with 2,000 lines, one more loop ends | file has 2,000 lines; the oldest is gone, the newest is last |
-| U16 | state survives a reload | seed `state.get` for `rules.chars` with `{ a1: 39,000 }`, one 2,000-char call | card arrives (count read from state, not a module variable) |
+| U10 | browser block does not catch other commands | `Bash` `bun run build`; `rg playwright src/`; `bun add puppeteer` | each passes through |
+| U11 | fable block | `$.agent.spawn({ prompt: 'x', model: 'fable' })` | `{ deny }` naming `opus`/`sonnet` |
+| U12 | other models pass | `$.agent.spawn({ prompt: 'x', model: 'opus' })` | passes through |
+| U9b | guard fails closed | the guard's `.catch` handler, exported as a named top-level function, called with `next.called` false | `{ deny }`, not a pass. Unverified: how to raise a real throw inside the guard from a test; the handler itself is what decides fail-closed |
+| U13 | coverage line on turn end | `turn.start` + one call + `turn.complete` for `a1` | `coverage.jsonl` map holds one JSON line, `uncovered: false` |
+| U14 | uncovered loop flagged | `turn.start` + `turn.complete`, no call, no spawn | line has `uncovered: true`; the test's `on('ui.toast')` hook was called once (`ui.toast` is a hookable `$` call, verified in the types) |
+| U15b | first write, no file | `fs.read` rejects as missing | file written with one line |
+| U15 | log cap | log pre-seeded with 2,000 lines, one more turn ends | file has 2,000 lines; the oldest is gone, the newest is last |
+| U16 | state survives a reload | seed `state.get` for `rules.chars` with `{ a1: 39,000 }`, one 2,000-char call | card arrives (count read from state, not a module variable). Unverified: that seeding `state.get` works for this shape; the example does it for another. Confirm on the first run |
 
 Each test is shown failing before its code exists, then passing (CLAUDE.md:
 tests must be able to fail).
@@ -423,7 +420,7 @@ quote it back. Run with the real card, using one card line as the marker.
 | L2 | card reaches a plain subagent at spawn and after tool calls | spawn one, ask it to quote rule 1 from its task and from after `pwd` |
 | L3 | card reaches an ordinary workflow agent | one-agent `Workflow` run, same question |
 | L4 | `turn.start` and `turn.complete` fire for a forked skill agent | run `/code-review low` on a scratch repo; read `coverage.jsonl` for a line with that agent's id |
-| L5 | the toast appears for an uncovered loop | same run; read `coverage.jsonl` for `uncovered` or `callsBeforeCard > 0` |
+| L5 | the toast appears for an uncovered turn | same run; `scripts/manual-test-rules.zsh` asks the person y/n "did a rules-coverage toast appear?"; Claude reads the answer from the log |
 | L6 | hard blocks fire in a session | ask the main loop to run `bunx playwright --version`; expect the deny text |
 
 L4 decides whether the coverage log sees forks at all. If it fails, the
@@ -436,5 +433,5 @@ handed over as `scripts/manual-test-rules.zsh` per card rule 26, logging to
 
 ### Done means
 
-Static checks exit 0, U1-U16 pass, L1-L6 pass or each failure is written into
+Static checks exit 0, U1-U16 (with U2b, U9b, U15b) pass, L1-L6 pass or each failure is written into
 this spec with what it means. Not done: any check skipped without saying so.
