@@ -426,3 +426,32 @@ handed over as `scripts/manual-test-rules.zsh` per card rule 26, logging to
 
 Static checks exit 0, U1-U18 (with U2b, U9b, U15b) pass, L1-L6 pass or each failure is written into
 this spec with what it means. Not done: any check skipped without saying so.
+
+### Results (2026-10-27, Claude Code 2.1.311)
+
+Static: `claude plugin validate mods/rules` passes (warnings are README, LICENSE,
+icon, author: marketplace-only); `tsc` 7.0.2 over an outside tsconfig exits 0.
+Unit: 25 tests pass (`claude plugin test mods/rules`). Each was run failing
+before its code existed. The write queue was mutation-checked: without it the
+parallel-ends test fails.
+
+Measured while building, not in the types: an engine module may hold only one
+unmatched hook per event, so the fable block lives inside the one `agent.spawn`
+hook, which fails closed. A test's `$.tool.call` and `$.agent.spawn` resolve a
+mod's deny as `{ deny }`; they do not reject.
+
+Live, all headless (`claude -p --plugin-dir mods/rules`), log read after each:
+
+| # | Result | Evidence |
+|---|---|---|
+| L1 | pass | asked to quote a line starting `1. A rule here`: without the mod `NONE`, with it the line verbatim |
+| L2 | pass (spawn path) | subagent quoted rule 1 from its task (`TASK:`); `TOOL: NONE` after `pwd`, as designed: the spawn set its count to 0 and 4 bytes of output is far under 40,000. Log: `card` line `path: spawn` for its id, turn `callsBeforeCard: 0` |
+| L3 | pass | one-agent `Workflow` run; the agent wrote rule 1 verbatim to a file; log has `path: spawn` for the workflow agent's id |
+| L4 | pass | `/code-review low` in a scratch repo: a line for the forked agent (`a561...`) with `callsBeforeCard: 1, uncovered: false`. So `turn.start` and `turn.complete` do reach forks, and the known limit is visible in the log |
+| L5 | handed over | `mods/rules/scripts/manual-test-rules.zsh`; needs a person to see the toast |
+| L6 | pass | `bunx playwright --version` returned the deny text `rules 18: no browser automation ...` |
+
+L4 also showed the main loop of a `-p` run whose first message is a slash
+command got the card by `path: tool`, not `prompt` (`callsBeforeCard: 1`): a
+command expansion seems not to pass through `prompt.submit` here. Not
+investigated further; the log flags it, which is what the log is for.
