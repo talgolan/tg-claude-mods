@@ -25,6 +25,10 @@ mods/<name>/
 
 ## Developing a mod
 
+Read `docs/building-mods.md` first: what the mod API really does here,
+validator rules, guard and state patterns, probing and testing.
+
+
 Run it from its folder for one session:
 
 ```
