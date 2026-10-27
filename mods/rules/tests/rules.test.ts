@@ -1,5 +1,6 @@
 import type { On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
 
 // Hand-written expectations: the card as the mod must inject it, tags stripped.
 const CARD_MD = 'RULES\n1. Ask. [CLAUDE.md]\n'
@@ -72,4 +73,146 @@ test('U17 missing card is loud', async ($, on) => {
   expect(toasts.length).toBe(1)
   expect(toasts[0]).toContain('card.md')
   expect(status).toEqual(['rules: card.md missing, no rules injected'])
+})
+
+// Engine stand-ins for tool calls and spawns. `size` is the next result's text length.
+function tools(on: On) {
+  const box = { size: 10, deny: false, spawned: [] as string[], toasts: [] as string[] }
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', (_, e) => {
+    box.toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('tool.call', () => (box.deny ? { deny: 'no' } : { result: {}, text: 'x'.repeat(box.size) }))
+  on('agent.spawn', (_, e) => {
+    box.spawned.push(e.prompt)
+    return { model: 'opus', agentId: 'a1' }
+  })
+  return box
+}
+
+async function ready($: Engine, on: On) {
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on)
+  const box = tools(on)
+  await $.session.start(START)
+  return box
+}
+
+const SPAWN = { tool_use_id: 't', prompt: 'task', description: 'd', subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'opus', background: false, fork: false } as const
+
+function hasCard(r: { context?: readonly string[] }): boolean {
+  return (r.context ?? []).includes(CARD)
+}
+
+test('U2 card at subagent spawn, U2b no double card after it', async ($, on) => {
+  const box = await ready($, on)
+
+  await $.agent.spawn(SPAWN)
+  const first = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect(box.spawned).toEqual([CARD + '\n\n' + 'task'])
+  expect(hasCard(first)).toBe(false)
+})
+
+test('resumed spawn keeps its prompt and its count', async ($, on) => {
+  const box = await ready($, on)
+  box.size = 39_000
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' }) // first call: card, count 0
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' }) // count 39,000
+
+  await $.agent.spawn({ ...SPAWN, prompt: 'wake', resume: { agentId: 'a1' } })
+  box.size = 2_000
+  const next = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect(box.spawned).toEqual(['wake'])
+  expect(hasCard(next)).toBe(true)
+})
+
+test('U3 first call in a new loop gets the card, U4 not below threshold', async ($, on) => {
+  const box = await ready($, on)
+
+  const first = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  box.size = 1_000
+  const second = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect(hasCard(first)).toBe(true)
+  expect(hasCard(second)).toBe(false)
+})
+
+test('U5 card on the call that crosses 40,000, not the next', async ($, on) => {
+  const box = await ready($, on)
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  box.size = 20_000
+  const a = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  const b = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  box.size = 10
+  const c = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect([hasCard(a), hasCard(b), hasCard(c)]).toEqual([false, true, false])
+})
+
+test('U6 counts are per loop', async ($, on) => {
+  const box = await ready($, on)
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  box.size = 40_001
+  const crossed = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  box.size = 10
+  const other = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a2' })
+  const again = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect([hasCard(crossed), hasCard(other), hasCard(again)]).toEqual([true, true, false])
+})
+
+test('U7 user message resets main only', async ($, on) => {
+  const box = await ready($, on)
+  await $.prompt.submit(SUBMIT)
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  box.size = 39_000
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  await $.prompt.submit(SUBMIT)
+  box.size = 2_000
+  const main = await $.tool.call({ tool: 'Bash', command: 'ls' })
+  const a1 = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect(hasCard(main)).toBe(false)
+  expect(hasCard(a1)).toBe(true)
+})
+
+test('U8 a denied call carries no card and adds nothing', async ($, on) => {
+  const box = await ready($, on)
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  box.deny = true
+  const denied = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  box.deny = false
+  box.size = 39_999
+  const after = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect(denied.context).toBeUndefined()
+  expect(hasCard(after)).toBe(false)
+})
+
+test('U16 count read from state survives a reload', async ($, on) => {
+  // What a previous load of the module left in $.state before the reload.
+  // Seeded once; later reads go to the kit's own state so update's ifVersion write lands.
+  let seeded = false
+  on('state.get', (_, e, next) => {
+    if (e.key !== 'chars' || seeded) return next(e)
+    seeded = true
+    return { value: { value: { a1: 39_000 }, version: 0 } }
+  })
+  const box = await ready($, on)
+
+  // An unset count would inject here; a count read from state (39,010) does not.
+  const small = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  box.size = 2_000
+  const crossing = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect(hasCard(small)).toBe(false)
+  expect(hasCard(crossing)).toBe(true)
 })
