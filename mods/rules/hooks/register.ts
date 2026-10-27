@@ -1,4 +1,4 @@
-import { atom, update } from 'claude-code'
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 // ponytail: fixed guess (about 10k tokens); tune from coverage.jsonl card lines.
@@ -60,7 +60,32 @@ async function loadCard($: EngineInterface): Promise<void> {
   }
 }
 
-async function markCard($: EngineInterface, loop: string, path: 'prompt' | 'spawn' | 'tool', distance: number): Promise<void> {}
+const LOG_LINES = 2_000
+
+// Appends one line and keeps the newest `max`: $.fs.read rejects files over 4 MiB.
+export function capLines(text: string, line: string, max: number): string {
+  const lines = text.split('\n').filter(Boolean)
+  lines.push(line)
+  return lines.slice(-max).join('\n') + '\n'
+}
+
+// ponytail: one process only, a file lock if a second writer ever appears.
+let queue: Promise<void> = Promise.resolve()
+
+function appendLog($: EngineInterface, entry: Record<string, unknown>): Promise<void> {
+  queue = queue.then(async () => {
+    const path = `${$.plugin.root}/coverage.jsonl`
+    const t = new Date(await $.clock.now()).toISOString()
+    const old = await $.fs.read(path).catch(() => '') // missing file = empty log
+    await $.fs.write(path, capLines(old, JSON.stringify({ t, ...entry }), LOG_LINES))
+  }).catch(() => {}) // a failed write must not wedge every later one
+  return queue
+}
+
+async function markCard($: EngineInterface, loop: string, path: 'prompt' | 'spawn' | 'tool', distance: number): Promise<void> {
+  await update($, seen, m => ({ ...m, [loop]: { callsBeforeCard: m[loop]?.callsBeforeCard ?? 0, card: true } }))
+  await appendLog($, { event: 'card', loop, path, chars: distance })
+}
 
 export const register: Register = on => {
   // Hard blocks: judged before next(), independent of the card.
@@ -103,6 +128,10 @@ export const register: Register = on => {
     if (card === undefined || ran.deny !== undefined) return ran
     const loop = loopOf(e)
     const size = ran.text?.length ?? 0
+    // This call ran before the card reached the loop (forks: path 2 only).
+    await update($, seen, m =>
+      m[loop]?.card ? m : { ...m, [loop]: { card: false, callsBeforeCard: (m[loop]?.callsBeforeCard ?? 0) + 1 } },
+    )
     let distance: number | undefined
     await update($, chars, m => {
       const count = m[loop]
@@ -118,4 +147,22 @@ export const register: Register = on => {
     await markCard($, loop, 'tool', distance)
     return { ...ran, context: [...(ran.context ?? []), card] }
   }).catch(($, e, next) => next(e)) // a failed count must not withhold the tool's result
+
+  // Coverage log. The card flag never resets: a loop keeps the card in its history.
+  on('turn.start', async ($, e, next) => {
+    const loop = loopOf(e)
+    await update($, seen, m => ({ ...m, [loop]: { card: m[loop]?.card ?? false, callsBeforeCard: 0 } }))
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const r = await next(e)
+    const loop = loopOf(e)
+    const s = (await read($, seen))[loop] ?? { card: false, callsBeforeCard: 0 }
+    const uncovered = !s.card
+    await appendLog($, { event: 'turn', loop, turnId: e.turnId, card: s.card, callsBeforeCard: s.callsBeforeCard, uncovered })
+    if (uncovered) $.ui.toast(`rules: loop ${loop} ended without the card`)
+    else if (s.callsBeforeCard > 0) $.ui.toast(`rules: loop ${loop} ran ${s.callsBeforeCard} tool call(s) before the card`)
+    return r
+  })
 }

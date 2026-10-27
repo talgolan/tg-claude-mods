@@ -299,3 +299,112 @@ test('U9b guard handler fails closed', () => {
   expect(guardFailed(undefined as never, e as never, open as never)).toEqual({ deny: 'rules: guard failed' })
   expect(guardFailed(undefined as never, e as never, done as never)).toBe('replayed')
 })
+
+const T0 = Date.UTC(2026, 9, 27, 12, 0, 0) // 2026-10-27T12:00:00.000Z
+
+async function logged($: Engine, on: On, log?: string) {
+  const files = new Map([['card.md', CARD_MD]])
+  if (log !== undefined) files.set('coverage.jsonl', log)
+  on('clock.now', () => ({ value: T0 }))
+  disk(on, files)
+  engine(on)
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  const box = tools(on)
+  await $.session.start(START)
+  const lines = () => (files.get('coverage.jsonl') ?? '').split('\n').filter(Boolean).map(l => JSON.parse(l))
+  return { box, files, lines }
+}
+
+function end(turnId: string, agentId?: string) {
+  return { answer: '', durationMs: 1, isAborted: false, turnId, agentId, reason: 'answer' } as const
+}
+
+test('U13 path-2 loop: card line, then turn line with one call before the card', async ($, on) => {
+  const { box, lines } = await logged($, on)
+
+  await $.turn.start({ text: '', turnId: 't1', agentId: 'a1' })
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  await $.turn.complete(end('t1', 'a1'))
+
+  expect(lines()).toEqual([
+    { t: '2026-10-27T12:00:00.000Z', event: 'card', loop: 'a1', path: 'tool', chars: 10 },
+    { t: '2026-10-27T12:00:00.000Z', event: 'turn', loop: 'a1', turnId: 't1', card: true, callsBeforeCard: 1, uncovered: false },
+  ])
+  expect(box.toasts).toEqual(['rules: loop a1 ran 1 tool call(s) before the card'])
+})
+
+test('U13b spawned loop: no calls before the card, no toast', async ($, on) => {
+  const { box, lines } = await logged($, on)
+
+  await $.agent.spawn(SPAWN)
+  await $.turn.start({ text: 'task', turnId: 't1', agentId: 'a1' })
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  await $.turn.complete(end('t1', 'a1'))
+
+  expect(lines().map(l => [l.event, l.path ?? l.callsBeforeCard])).toEqual([['card', 'spawn'], ['turn', 0]])
+  expect(box.toasts).toEqual([])
+})
+
+test('U14 uncovered loop flagged and toasted', async ($, on) => {
+  const { box, lines } = await logged($, on)
+
+  await $.turn.start({ text: '', turnId: 't3', agentId: 'a3' })
+  await $.turn.complete(end('t3', 'a3'))
+
+  expect(lines()).toEqual([
+    { t: '2026-10-27T12:00:00.000Z', event: 'turn', loop: 'a3', turnId: 't3', card: false, callsBeforeCard: 0, uncovered: true },
+  ])
+  expect(box.toasts).toEqual(['rules: loop a3 ended without the card'])
+})
+
+test('main loop turn after a user message is covered', async ($, on) => {
+  const { lines } = await logged($, on)
+
+  await $.prompt.submit(SUBMIT)
+  await $.turn.start({ text: 'hi', turnId: 'm1' })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await $.turn.complete(end('m1'))
+
+  const turn = lines().find(l => l.event === 'turn')
+  expect([turn.loop, turn.card, turn.callsBeforeCard, turn.uncovered]).toEqual(['main', true, 0, false])
+})
+
+test('U15b first write with no file, Focus 5 end with no start heard', async ($, on) => {
+  const { files } = await logged($, on)
+
+  await $.turn.complete(end('t4', 'a4'))
+
+  expect(files.get('coverage.jsonl')?.split('\n')).toEqual([
+    '{"t":"2026-10-27T12:00:00.000Z","event":"turn","loop":"a4","turnId":"t4","card":false,"callsBeforeCard":0,"uncovered":true}',
+    '',
+  ])
+})
+
+test('U15 log keeps the newest 2,000 lines', async ($, on) => {
+  const seed = Array.from({ length: 2000 }, (_, i) => `{"n":${i + 1}}`).join('\n') + '\n'
+  const { lines } = await logged($, on, seed)
+
+  await $.turn.complete(end('t5', 'a5'))
+
+  const all = lines()
+  expect(all.length).toBe(2000)
+  expect(all[0]).toEqual({ n: 2 })
+  expect(all[1999].loop).toBe('a5')
+})
+
+test('Focus 4 log without a trailing newline', async ($, on) => {
+  const { lines } = await logged($, on, '{"n":1}')
+
+  await $.turn.complete(end('t6', 'a6'))
+
+  expect(lines().length).toBe(2)
+})
+
+test('parallel turn ends both land', async ($, on) => {
+  const { lines } = await logged($, on)
+
+  await Promise.all([$.turn.complete(end('p1', 'b1')), $.turn.complete(end('p2', 'b2'))])
+
+  expect(lines().map(l => l.loop).sort()).toEqual(['b1', 'b2'])
+})
