@@ -21,7 +21,7 @@ mods/<name>/
 
 | Mod | Status |
 |---|---|
-| `rules` | design spec in `mods/rules/docs/specs/`, no code yet |
+| `rules` | spec approved (`mods/rules/docs/specs/`), card in `mods/rules/card.md`, no code yet |
 
 ## Developing a mod
 

@@ -1,6 +1,6 @@
 # Rules mod design
 
-Status: draft, in progress. Written section by section.
+Status: approved by the user 2026-10-27. Next: implementation plan.
 
 ## Goal
 
