@@ -53,3 +53,38 @@ Validator rules that bit us:
   *measured*
 - **No DOM, no Node, no `eval`** in the hooks module. Everything outside goes
   through `$` (`$.fs`, `$.process`, `$.model`, ...). *types*
+
+## 3. Getting text in front of the model
+
+Which hooks can put text where the model reads it, as tested on this machine.
+
+| Hook | What it changes | Reaches | Status here |
+|---|---|---|---|
+| `prompt.submit` | `next({ ...e, context: [...(e.context ?? []), text] })` | main loop only, with each user message | works (*types*; L1 in the rules spec checks it live) |
+| `tool.call` | `const ran = await next(e)`, return `{ ...ran, context: [...] }` | the loop that made the call (main or subagent) | **works for subagents** (*measured*) |
+| `agent.spawn` | `next({ ...e, prompt: text + e.prompt })` | a new subagent's task message | **works** for plain and ordinary workflow agents (*measured*) |
+| `prompt.compose` | add a `session` section to the system prompt | every system prompt | **blocked** by an organization security plugin (*measured*) |
+| `skill.prompt` | replace a skill's expanded text | skill loads, incl. forks | **blocked** by the same plugin (*measured*) |
+| `turn.start` | nothing: observe only | n/a | can detect, cannot inject (*types*) |
+
+What the probes showed about who gets what (*measured*):
+
+- **Main loop:** `prompt.submit` `context`. Subagents never see it.
+- **Plain subagent, ordinary workflow agent:** both `agent.spawn` and
+  `tool.call` reach it.
+- **Resumed subagent** (SendMessage to a finished agent): the resume message
+  carries no spawn rewrite, but the agent still sees the spawn-time text in its
+  history. `tool.call` reaches it.
+- **Forked skill agent** (`/code-review` at `low`): raises **no `agent.spawn`**.
+  Only `tool.call` reaches it, so its first tool call and any no-tool answer run
+  without the injected text.
+- **A deny result cannot carry `context`** (`context?: undefined` on the deny
+  arm). Text must go on the next answered call. *types*
+
+When an event you hook is passed over by another plugin, the engine says so
+once per load: `<mod>: its <event> hook was skipped. "<plugin>" runs first and
+sent the event on past it.` That line is the only sign. Do not try to route
+around a security plugin; record the limit instead.
+
+`context` entries: none empty; past 100,000 characters (200,000 together) the
+model reads a head and a path. *types*
