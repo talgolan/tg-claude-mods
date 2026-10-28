@@ -1,5 +1,5 @@
 {
   "name": "tg-claude-mods",
   "owner": { "name": "Tal Golan" },
-  "plugins": []
+  "plugins": [{ "name": "rules", "source": "./mods/rules" }]
 }

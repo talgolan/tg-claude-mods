@@ -1,0 +1,410 @@
+import type { On } from 'claude-code'
+import { expect, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
+import { guardFailed } from '../hooks/register'
+
+// Hand-written expectations: the card as the mod must inject it, tags stripped.
+const CARD_MD = 'RULES\n1. Ask. [CLAUDE.md]\n'
+const CARD = 'RULES\n1. Ask.'
+
+// An in-memory disk under `$.fs`: a path missing from the map rejects, as a missing file does.
+function disk(on: On, files: Map<string, string>) {
+  on('fs.read', (_, e) => {
+    const text = files.get(e.path.replace(/.*\//, ''))
+    return text === undefined ? { deny: `ENOENT: ${e.path}` } : { value: text }
+  })
+  on('fs.write', (_, e) => {
+    files.set(e.path.replace(/.*\//, ''), e.text)
+    return { value: undefined }
+  })
+}
+
+function engine(on: On) {
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+}
+
+const START = { cwd: '/', surface: 'terminal', isInteractive: true } as const
+const SUBMIT = { text: 'hi', wait: false, origin: { kind: 'composer' } } as const
+
+test('U1 card on every user message', async ($, on) => {
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on)
+  await $.session.start(START)
+
+  const first = await $.prompt.submit(SUBMIT)
+  const second = await $.prompt.submit(SUBMIT)
+
+  expect(first.context).toContain(CARD)
+  expect(second.context).toContain(CARD)
+})
+
+test('U18 source tags stripped', async ($, on) => {
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on)
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context?.some(c => c.includes('[CLAUDE.md]'))).toBe(false)
+})
+
+test('CRLF card and trailing blank lines', async ($, on) => {
+  disk(on, new Map([['card.md', 'RULES\r\n1. Ask. [x]\r\n\r\n']]))
+  engine(on)
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context).toEqual(['RULES\n1. Ask.'])
+})
+
+test('U17 missing card is loud', async ($, on) => {
+  disk(on, new Map())
+  engine(on)
+  const toasts: string[] = []
+  const status: (string | undefined)[] = []
+  on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
+  on('ui.status', (_, e) => { status.push(e.text); return { value: undefined } })
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context ?? []).toEqual([])
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toContain('card.md')
+  expect(status).toEqual(['rules: card.md missing, no rules injected'])
+})
+
+// Engine stand-ins for tool calls and spawns. `size` is the next result's text length.
+function tools(on: On) {
+  const box = { size: 10, deny: false, spawned: [] as string[], toasts: [] as string[] }
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', (_, e) => {
+    box.toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('tool.call', () => (box.deny ? { deny: 'no' } : { result: {}, text: 'x'.repeat(box.size) }))
+  on('agent.spawn', (_, e) => {
+    box.spawned.push(e.prompt)
+    return { model: 'opus', agentId: 'a1' }
+  })
+  return box
+}
+
+async function ready($: Engine, on: On) {
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on)
+  const box = tools(on)
+  await $.session.start(START)
+  return box
+}
+
+const SPAWN = { tool_use_id: 't', prompt: 'task', description: 'd', subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'opus', background: false, fork: false } as const
+
+function hasCard(r: { context?: readonly string[] }): boolean {
+  return (r.context ?? []).includes(CARD)
+}
+
+test('U2 card at subagent spawn, U2b no double card after it', async ($, on) => {
+  const box = await ready($, on)
+
+  await $.agent.spawn(SPAWN)
+  const first = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect(box.spawned).toEqual([CARD + '\n\n' + 'task'])
+  expect(hasCard(first)).toBe(false)
+})
+
+test('resumed spawn keeps its prompt and its count', async ($, on) => {
+  const box = await ready($, on)
+  box.size = 39_000
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' }) // first call: card, count 0
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' }) // count 39,000
+
+  await $.agent.spawn({ ...SPAWN, prompt: 'wake', resume: { agentId: 'a1' } })
+  box.size = 2_000
+  const next = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect(box.spawned).toEqual(['wake'])
+  expect(hasCard(next)).toBe(true)
+})
+
+test('U3 first call in a new loop gets the card, U4 not below threshold', async ($, on) => {
+  const box = await ready($, on)
+
+  const first = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  box.size = 1_000
+  const second = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect(hasCard(first)).toBe(true)
+  expect(hasCard(second)).toBe(false)
+})
+
+test('U5 card on the call that crosses 40,000, not the next', async ($, on) => {
+  const box = await ready($, on)
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  box.size = 20_000
+  const a = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  const b = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  box.size = 10
+  const c = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect([hasCard(a), hasCard(b), hasCard(c)]).toEqual([false, true, false])
+})
+
+test('U6 counts are per loop', async ($, on) => {
+  const box = await ready($, on)
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  box.size = 40_001
+  const crossed = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  box.size = 10
+  const other = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a2' })
+  const again = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect([hasCard(crossed), hasCard(other), hasCard(again)]).toEqual([true, true, false])
+})
+
+test('U7 user message resets main only', async ($, on) => {
+  const box = await ready($, on)
+  await $.prompt.submit(SUBMIT)
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  box.size = 39_000
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  await $.prompt.submit(SUBMIT)
+  box.size = 2_000
+  const main = await $.tool.call({ tool: 'Bash', command: 'ls' })
+  const a1 = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect(hasCard(main)).toBe(false)
+  expect(hasCard(a1)).toBe(true)
+})
+
+test('U8 a denied call carries no card and adds nothing', async ($, on) => {
+  const box = await ready($, on)
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  box.deny = true
+  const denied = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  box.deny = false
+  box.size = 39_999
+  const after = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect(denied.context).toBeUndefined()
+  expect(hasCard(after)).toBe(false)
+})
+
+test('U16 count read from state survives a reload', async ($, on) => {
+  // What a previous load of the module left in $.state before the reload.
+  // Seeded once; later reads go to the kit's own state so update's ifVersion write lands.
+  let seeded = false
+  on('state.get', (_, e, next) => {
+    if (e.key !== 'chars' || seeded) return next(e)
+    seeded = true
+    return { value: { value: { a1: 39_000 }, version: 0 } }
+  })
+  const box = await ready($, on)
+
+  // An unset count would inject here; a count read from state (39,010) does not.
+  const small = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  box.size = 2_000
+  const crossing = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+
+  expect(hasCard(small)).toBe(false)
+  expect(hasCard(crossing)).toBe(true)
+})
+
+const BROWSER_DENY = 'rules 18: no browser automation on this machine. Verify with tests, logs or HTTP requests instead.'
+const FABLE_DENY = 'rules 19: never the fable alias. Use model opus or sonnet.'
+
+// Records whether the engine stand-in ran, so a deny is shown to stop the call.
+function bash(on: On) {
+  const ran: string[] = []
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('tool.call', (_, e) => {
+    ran.push(String(e.tool === 'Bash' ? e.command : e.tool))
+    return { result: {}, text: 'ok' }
+  })
+  return ran
+}
+
+const BLOCKED = [
+  'playwright test',
+  'bunx playwright --version',
+  'npx --yes puppeteer',
+  'ls && gsd-browser open x',
+  'echo a | chrome-devtools',
+  '  playwright',
+]
+const ALLOWED = ['bun run build', 'rg playwright src/', 'bun add puppeteer', 'env X=1 playwright']
+
+test('U9 browser commands are denied before they run', async ($, on) => {
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on)
+  const ran = bash(on)
+  await $.session.start(START)
+
+  for (const command of BLOCKED) {
+    const r = await $.tool.call({ tool: 'Bash', command })
+    expect(r).toEqual({ deny: BROWSER_DENY })
+  }
+  expect(ran).toEqual([])
+})
+
+test('U10 other commands pass', async ($, on) => {
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on)
+  const ran = bash(on)
+  await $.session.start(START)
+
+  for (const command of ALLOWED) await $.tool.call({ tool: 'Bash', command })
+
+  expect(ran).toEqual(ALLOWED)
+})
+
+test('U17b browser block holds with card.md missing', async ($, on) => {
+  disk(on, new Map())
+  engine(on)
+  const ran = bash(on)
+  await $.session.start(START)
+
+  const r = await $.tool.call({ tool: 'Bash', command: 'playwright test' })
+
+  expect(r).toEqual({ deny: BROWSER_DENY })
+  expect(ran).toEqual([])
+})
+
+test('U11 fable spawn denied, U12 opus passes', async ($, on) => {
+  const box = await ready($, on)
+
+  // Measured: a test's $.agent.spawn resolves { deny } rather than rejecting.
+  const fable = await $.agent.spawn({ ...SPAWN, model: 'fable' })
+  expect(fable).toEqual({ deny: FABLE_DENY })
+  const opus = await $.agent.spawn({ ...SPAWN, model: 'opus' })
+
+  expect(box.spawned.length).toBe(1)
+  expect(opus.agentId).toBe('a1')
+})
+
+test('U9b guard handler fails closed', () => {
+  const e = { tool: 'Bash', command: 'x' }
+  const open = Object.assign(() => 'passed', { called: false })
+  const done = Object.assign(() => 'replayed', { called: true })
+
+  expect(guardFailed(undefined as never, e as never, open as never)).toEqual({ deny: 'rules: guard failed' })
+  expect(guardFailed(undefined as never, e as never, done as never)).toBe('replayed')
+})
+
+const T0 = Date.UTC(2026, 9, 27, 12, 0, 0) // 2026-10-27T12:00:00.000Z
+
+async function logged($: Engine, on: On, log?: string) {
+  const files = new Map([['card.md', CARD_MD]])
+  if (log !== undefined) files.set('coverage.jsonl', log)
+  on('clock.now', () => ({ value: T0 }))
+  disk(on, files)
+  engine(on)
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  const box = tools(on)
+  await $.session.start(START)
+  const lines = () => (files.get('coverage.jsonl') ?? '').split('\n').filter(Boolean).map(l => JSON.parse(l))
+  return { box, files, lines }
+}
+
+function end(turnId: string, agentId?: string) {
+  return { answer: '', durationMs: 1, isAborted: false, turnId, agentId, reason: 'answer' } as const
+}
+
+test('U13 path-2 loop: card line, then turn line with one call before the card', async ($, on) => {
+  const { box, lines } = await logged($, on)
+
+  await $.turn.start({ text: '', turnId: 't1', agentId: 'a1' })
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  await $.turn.complete(end('t1', 'a1'))
+
+  expect(lines()).toEqual([
+    { t: '2026-10-27T12:00:00.000Z', event: 'card', loop: 'a1', path: 'tool', chars: 10 },
+    { t: '2026-10-27T12:00:00.000Z', event: 'turn', loop: 'a1', turnId: 't1', card: true, callsBeforeCard: 1, uncovered: false },
+  ])
+  expect(box.toasts).toEqual(['rules: loop a1 ran 1 tool call(s) before the card'])
+})
+
+test('U13b spawned loop: no calls before the card, no toast', async ($, on) => {
+  const { box, lines } = await logged($, on)
+
+  await $.agent.spawn(SPAWN)
+  await $.turn.start({ text: 'task', turnId: 't1', agentId: 'a1' })
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' })
+  await $.turn.complete(end('t1', 'a1'))
+
+  expect(lines().map(l => [l.event, l.path ?? l.callsBeforeCard])).toEqual([['card', 'spawn'], ['turn', 0]])
+  expect(box.toasts).toEqual([])
+})
+
+test('U14 uncovered loop flagged and toasted', async ($, on) => {
+  const { box, lines } = await logged($, on)
+
+  await $.turn.start({ text: '', turnId: 't3', agentId: 'a3' })
+  await $.turn.complete(end('t3', 'a3'))
+
+  expect(lines()).toEqual([
+    { t: '2026-10-27T12:00:00.000Z', event: 'turn', loop: 'a3', turnId: 't3', card: false, callsBeforeCard: 0, uncovered: true },
+  ])
+  expect(box.toasts).toEqual(['rules: loop a3 ended without the card'])
+})
+
+test('main loop turn after a user message is covered', async ($, on) => {
+  const { lines } = await logged($, on)
+
+  await $.prompt.submit(SUBMIT)
+  await $.turn.start({ text: 'hi', turnId: 'm1' })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await $.turn.complete(end('m1'))
+
+  const turn = lines().find(l => l.event === 'turn')
+  expect([turn.loop, turn.card, turn.callsBeforeCard, turn.uncovered]).toEqual(['main', true, 0, false])
+})
+
+test('U15b first write with no file, Focus 5 end with no start heard', async ($, on) => {
+  const { files } = await logged($, on)
+
+  await $.turn.complete(end('t4', 'a4'))
+
+  expect(files.get('coverage.jsonl')?.split('\n')).toEqual([
+    '{"t":"2026-10-27T12:00:00.000Z","event":"turn","loop":"a4","turnId":"t4","card":false,"callsBeforeCard":0,"uncovered":true}',
+    '',
+  ])
+})
+
+test('U15 log keeps the newest 2,000 lines', async ($, on) => {
+  const seed = Array.from({ length: 2000 }, (_, i) => `{"n":${i + 1}}`).join('\n') + '\n'
+  const { lines } = await logged($, on, seed)
+
+  await $.turn.complete(end('t5', 'a5'))
+
+  const all = lines()
+  expect(all.length).toBe(2000)
+  expect(all[0]).toEqual({ n: 2 })
+  expect(all[1999].loop).toBe('a5')
+})
+
+test('Focus 4 log without a trailing newline', async ($, on) => {
+  const { lines } = await logged($, on, '{"n":1}')
+
+  await $.turn.complete(end('t6', 'a6'))
+
+  expect(lines().length).toBe(2)
+})
+
+test('parallel turn ends both land', async ($, on) => {
+  const { lines } = await logged($, on)
+
+  await Promise.all([$.turn.complete(end('p1', 'b1')), $.turn.complete(end('p2', 'b2'))])
+
+  expect(lines().map(l => l.loop).sort()).toEqual(['b1', 'b2'])
+})

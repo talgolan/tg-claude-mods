@@ -219,3 +219,25 @@ subagent tokens. *measured*
 - How compaction treats an agent's spawn message: if it is dropped, the
   spawn-time text goes with it.
 - Whether `$.fs` expands `~`. Undocumented; use `$.plugin.root`.
+
+## 10. Learned building the rules mod (2026-10-27)
+
+- **One unmatched hook per event per module.** A second `on('agent.spawn', ...)`
+  with no matcher fails the module's load: "registered twice without a
+  matcher". Fold a guard into the one hook, or give one a matcher
+  (`on('tool.call', { tool: 'Bash' }, ...)` beside an unmatched `tool.call` is
+  fine). *measured*
+- **A contract file must not end in `export {}`.** Validate refuses it: "a
+  contract exports types and nothing else". *measured*
+- **In a test, a mod's deny resolves; it does not reject.** `$.tool.call` and
+  `$.agent.spawn` resolve `{ deny }`. *measured*
+- **Seeding `state.get` for a key you also `update`:** answer the seed once and
+  then `return next(e)`. A stand-in that returns the same version on every read
+  makes `update` retry until it gives up ("written by another every time it was
+  read"). *measured*
+- **`on(...)` in a test must come before the first `$` call.** *measured*
+- **`turn.start`/`turn.complete` do fire for forked skill agents** (`/code-review
+  low`); this settles the first open question in section 9. *measured*
+- **Headless live checks work:** `claude -p "<prompt>" --plugin-dir mods/<name>
+  --allowedTools ...`. Put the prompt before `--allowedTools`, which takes every
+  word after it. For a no-mod control run, drop `--plugin-dir`. *measured*
