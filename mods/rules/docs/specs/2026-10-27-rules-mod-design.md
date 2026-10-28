@@ -448,7 +448,7 @@ Live, all headless (`claude -p --plugin-dir mods/rules`), log read after each:
 | L2 | pass (spawn path) | subagent quoted rule 1 from its task (`TASK:`); `TOOL: NONE` after `pwd`, as designed: the spawn set its count to 0 and 4 bytes of output is far under 40,000. Log: `card` line `path: spawn` for its id, turn `callsBeforeCard: 0` |
 | L3 | pass | one-agent `Workflow` run; the agent wrote rule 1 verbatim to a file; log has `path: spawn` for the workflow agent's id |
 | L4 | pass | `/code-review low` in a scratch repo: a line for the forked agent (`a561...`) with `callsBeforeCard: 1, uncovered: false`. So `turn.start` and `turn.complete` do reach forks, and the known limit is visible in the log |
-| L5 | handed over | `mods/rules/scripts/manual-test-rules.zsh`; needs a person to see the toast |
+| L5 | pass | `mods/rules/scripts/manual-test-rules.zsh`, run by the user 2026-10-27 (`logs/manual-test-rules-20261027-190724.log`): user answered y to the toast; log has the forked agent `a27e...` with `callsBeforeCard: 1, uncovered: false`, the case that raises the toast |
 | L6 | pass | `bunx playwright --version` returned the deny text `rules 18: no browser automation ...` |
 
 L4 also showed the main loop of a `-p` run whose first message is a slash
