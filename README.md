@@ -70,6 +70,15 @@ The default scope is `user`, so the mod applies to every project. Add
 `/reload-plugins` (or restart Claude Code) and the card appears on your next
 message.
 
+If `tg-claude-mods` is already added from a local folder (the author's setup),
+the GitHub add fails with "its source doesn't match its extraKnownMarketplaces
+entry". Remove the folder entry first, then add from GitHub:
+
+```
+claude plugin marketplace remove tg-claude-mods
+claude plugin marketplace add talgolan/tg-claude-mods
+```
+
 ### Updating
 
 Claude Code decides a plugin changed by its `version` in
