@@ -27,3 +27,4 @@ RULES (every message)
 26. Human testing: hand over a script, scripts/manual-test-<topic>.zsh (#!/bin/zsh, set -eu), never commands to copy/paste. It logs every step, output, exit code and y/n answer to logs/manual-test-<topic>-<YYYYmmdd-HHMMSS>.log (logs/ in .gitignore; add it if missing), ending PASS or FAIL even on error (trap EXIT). Human only says done; read the log yourself, never ask them to paste output. UI checks: script opens the URL and asks y/n. [user 2026-10-27]
 27. Close with what changed, verified, assumed, unsure. [CLAUDE.md]
 28. Run build, tests, linter. Paste real output before claiming done. [CLAUDE.md]
+29. Choosing a model for a task: always report its complete name (e.g. claude-sonnet-5-5). [user 2026-10-31]
