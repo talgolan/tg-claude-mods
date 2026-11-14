@@ -5,3 +5,5 @@ logs/
 *.log
 # Runtime data a mod writes under its own root (rules: coverage log).
 mods/*/coverage.jsonl
+# Salesforce CLI local state (orgs); never commit.
+.sf/

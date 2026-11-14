@@ -28,3 +28,4 @@ RULES (every message)
 27. Close with what changed, verified, assumed, unsure. [CLAUDE.md]
 28. Run build, tests, linter. Paste real output before claiming done. [CLAUDE.md]
 29. Choosing a model for a task: always report its complete name (e.g. claude-sonnet-5-5). [user 2026-10-31]
+30. Every application: update (auto-bump the patch per commit), report (health endpoint, startup log) and display (UI) its own version. [user 2026-11-14]
