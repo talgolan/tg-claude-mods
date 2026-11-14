@@ -29,3 +29,5 @@ RULES (every message)
 28. Run build, tests, linter. Paste real output before claiming done. [CLAUDE.md]
 29. Choosing a model for a task: always report its complete name (e.g. claude-sonnet-5-5). [user 2026-10-31]
 30. Every application: update (auto-bump the patch per commit), report (health endpoint, startup log) and display (UI) its own version. [user 2026-11-14]
+31. Git flow: on the default branch, branch before the first commit; one topic per branch. "Merge it" authorizes the whole sequence (push the branch, open the PR, merge, delete the branch); anything less, ask. [user 2026-11-14]
+32. PR: scan the diff for secrets and internal names before any push. Open with gh pr create (What / Checked body), merge with gh pr merge --merge --delete-branch, then git pull --ff-only and confirm no stray branches. [user 2026-11-14]
