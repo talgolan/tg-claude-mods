@@ -20,8 +20,8 @@ export function stripTags(text: string): string {
 }
 
 const BROWSER_TOOLS = new Set(['gsd-browser', 'playwright', 'puppeteer', 'chrome-devtools'])
-const BROWSER_DENY = 'rules 18: no browser automation on this machine. Verify with tests, logs or HTTP requests instead.'
-const FABLE_DENY = 'rules 19: never the fable alias. Use model opus or sonnet.'
+const BROWSER_DENY = 'rules 12: no browser automation on this machine. Verify with tests, logs or HTTP requests instead.'
+const FABLE_DENY = 'rules 14: never the fable alias. Use model opus or sonnet.'
 
 // Command words only: `rg playwright src/` and `bun add puppeteer` must pass.
 // Accepted leaks (spec): `env X=1 playwright`, scripts that call a browser tool.

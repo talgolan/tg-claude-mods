@@ -218,8 +218,8 @@ test('U16 count read from state survives a reload', async ($, on) => {
   expect(hasCard(crossing)).toBe(true)
 })
 
-const BROWSER_DENY = 'rules 18: no browser automation on this machine. Verify with tests, logs or HTTP requests instead.'
-const FABLE_DENY = 'rules 19: never the fable alias. Use model opus or sonnet.'
+const BROWSER_DENY = 'rules 12: no browser automation on this machine. Verify with tests, logs or HTTP requests instead.'
+const FABLE_DENY = 'rules 14: never the fable alias. Use model opus or sonnet.'
 
 // Records whether the engine stand-in ran, so a deny is shown to stop the call.
 function bash(on: On) {
