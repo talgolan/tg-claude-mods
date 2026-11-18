@@ -6,7 +6,7 @@ RULES (every message)
 5. Bug: reproduce it first. The fix gets a test that fails before, passes after. [CLAUDE.md]
 6. Tests must be able to fail. Never weaken or skip one. [CLAUDE.md]
 7. Auth, crypto, secrets, SQL, input: minimum code, flag for review. [CLAUDE.md]
-8. Every component logs enough to debug it from the log alone: inputs, decisions, errors with context. Structured lines, not print noise. Logging is part of done, not an extra. [user 2026-10-27]
+8. Every component logs enough to debug it from the log alone: inputs, decisions, errors with context. Structured lines via pino, never console.*. Logging is part of done, not an extra. [user 2026-10-27, 2026-11-18]
 9. Every application: update (auto-bump the patch per commit), report (health endpoint, startup log) and display (UI) its own version. [user 2026-11-14]
 10. Shell is zsh: no word-split of $VAR; one irreversible step per call; \cp \mv \rm, never bare; </dev/null on anything that may prompt. Hazard-scan any copied bash block for these. [#42, #551, CLAUDE.md]
 11. Capturing CLI output: NO_COLOR=1, never post-filter ANSI. [CLAUDE.md]
