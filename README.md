@@ -25,7 +25,11 @@ trigger.
 - **Hard blocks.** A Bash command that runs `gsd-browser`, `playwright`,
   `puppeteer` or `chrome-devtools` (also through `bunx` or `npx`) is denied
   before it runs, and so is spawning a subagent with `model: fable`. These two
-  are fixed in `mods/rules/hooks/register.ts`.
+  are fixed in `mods/rules/hooks/register.ts`. One exception: `gsd-browser` is
+  allowed when the same command passes
+  `--browser-path /Applications/Chromium.app/Contents/MacOS/Chromium` (exact
+  path, on every call). Google Chrome stays out: an admin policy disables its
+  remote debugging.
 - **Loud failure.** If `card.md` cannot be read, the mod shows a toast and a
   status line, and injects nothing. The hard blocks keep working.
 - **Coverage log.** `mods/rules/coverage.jsonl` records each card injection and
