@@ -218,7 +218,7 @@ test('U16 count read from state survives a reload', async ($, on) => {
   expect(hasCard(crossing)).toBe(true)
 })
 
-const BROWSER_DENY = 'rules 12: no browser automation on this machine. Verify with tests, logs or HTTP requests instead.'
+const BROWSER_DENY = 'rules 12: browser automation runs only through gsd-browser with --browser-path /Applications/Chromium.app/Contents/MacOS/Chromium on every call; never Google Chrome, playwright, puppeteer or chrome-devtools.'
 const FABLE_DENY = 'rules 14: never the fable alias. Use model opus or sonnet.'
 
 // Records whether the engine stand-in ran, so a deny is shown to stop the call.
@@ -240,8 +240,26 @@ const BLOCKED = [
   'ls && gsd-browser open x',
   'echo a | chrome-devtools',
   '  playwright',
+  // gsd-browser is allowed only with the exact Chromium.app path on that call.
+  'gsd-browser snapshot',
+  'gsd-browser daemon stop',
+  'gsd-browser --browser-path "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" navigate x',
+  'gsd-browser --browser-path /Applications/Google-Chrome/Chromium navigate x',
+  'gsd-browser --browser-path /Applications/Chromium.app/Contents/MacOS/Chromium-evil navigate x',
+  'gsd-browser --browser-path /Applications/Chromium.app/Contents/MacOS/Chromium navigate x && playwright test',
+  'gsd-browser navigate --browser-path',
 ]
-const ALLOWED = ['bun run build', 'rg playwright src/', 'bun add puppeteer', 'env X=1 playwright']
+const CHROMIUM = '/Applications/Chromium.app/Contents/MacOS/Chromium'
+const ALLOWED = [
+  'bun run build',
+  'rg playwright src/',
+  'bun add puppeteer',
+  'env X=1 playwright',
+  `gsd-browser --browser-path ${CHROMIUM} navigate https://example.com`,
+  `gsd-browser --browser-path=${CHROMIUM} snapshot`,
+  `gsd-browser --session s1 --browser-path ${CHROMIUM} screenshot --full-page`,
+  `gsd-browser click-ref @v1:e2 --browser-path ${CHROMIUM}`,
+]
 
 test('U9 browser commands are denied before they run', async ($, on) => {
   disk(on, new Map([['card.md', CARD_MD]]))

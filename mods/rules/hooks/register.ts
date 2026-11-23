@@ -20,11 +20,21 @@ export function stripTags(text: string): string {
 }
 
 const BROWSER_TOOLS = new Set(['gsd-browser', 'playwright', 'puppeteer', 'chrome-devtools'])
-const BROWSER_DENY = 'rules 12: no browser automation on this machine. Verify with tests, logs or HTTP requests instead.'
+const BROWSER_DENY = 'rules 12: browser automation runs only through gsd-browser with --browser-path /Applications/Chromium.app/Contents/MacOS/Chromium on every call; never Google Chrome, playwright, puppeteer or chrome-devtools.'
 const FABLE_DENY = 'rules 14: never the fable alias. Use model opus or sonnet.'
 
+// Rule 12 exception: DevTools remote debugging is allowed through gsd-browser,
+// and only when this exact path is passed on that call. Google Chrome refuses
+// remote debugging under an admin policy, so a bare call must not fall back to it.
+const CHROMIUM = '/Applications/Chromium.app/Contents/MacOS/Chromium'
+
+function usesChromium(words: string[]): boolean {
+  return words.some((w, j) => w === `--browser-path=${CHROMIUM}` || (w === '--browser-path' && words[j + 1] === CHROMIUM))
+}
+
 // Command words only: `rg playwright src/` and `bun add puppeteer` must pass.
-// Accepted leaks (spec): `env X=1 playwright`, scripts that call a browser tool.
+// Accepted leaks (spec): `env X=1 playwright`, scripts that call a browser tool,
+// a quoted or variable-built --browser-path (only the literal path is accepted).
 export function isBrowserCommand(command: string): boolean {
   return command.split(/&&|\|\||;|\|/).some(part => {
     const words = part.trim().split(/\s+/)
@@ -33,7 +43,9 @@ export function isBrowserCommand(command: string): boolean {
       i++
       while (words[i]?.startsWith('-')) i++
     }
-    return BROWSER_TOOLS.has(words[i] ?? '')
+    const tool = words[i] ?? ''
+    if (tool === 'gsd-browser') return !usesChromium(words)
+    return BROWSER_TOOLS.has(tool)
   })
 }
 

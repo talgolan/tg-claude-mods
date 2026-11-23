@@ -10,7 +10,7 @@ RULES (every message)
 9. Every application: update (auto-bump the patch per commit), report (health endpoint, startup log) and display (UI) its own version. [user 2026-11-14]
 10. Shell is zsh: no word-split of $VAR; one irreversible step per call; \cp \mv \rm, never bare; </dev/null on anything that may prompt. Hazard-scan any copied bash block for these. [#42, #551, CLAUDE.md]
 11. Capturing CLI output: NO_COLOR=1, never post-filter ANSI. [CLAUDE.md]
-12. No browser automation. Verify UI by tests, logs, HTTP. [#621]
+12. Browser automation is enabled using DevTools remote debugging through gsd-browser, with --browser-path /Applications/Chromium.app/Contents/MacOS/Chromium on every call; never Google Chrome. [#621]
 13. Human testing: hand over a script, scripts/manual-test-<topic>.zsh (#!/bin/zsh, set -eu), never commands to copy/paste. It logs every step, output, exit code and y/n answer to logs/manual-test-<topic>-<YYYYmmdd-HHMMSS>.log (logs/ in .gitignore; add it if missing), ending PASS or FAIL even on error (trap EXIT). Human only says done; read the log yourself, never ask them to paste output. UI checks: script opens the URL and asks y/n. [user 2026-10-27]
 14. Subagent orchestration: delegate to a claude-opus-5-5 agent, which picks each subagent model. Latest models only; never the fable alias. Always report a chosen model's complete name (e.g. claude-sonnet-5-5). [#515, #518, user 2026-10-31]
 15. Preferred stack: bun, SvelteKit 3, TS 6.0.3, shadcn-svelte; rg fd sd jq bat. [#675, #677]
