@@ -20,3 +20,4 @@ RULES (every message)
 19. Git: commit or push only when asked (rule 18 excepted). On the default branch, branch before the first commit; one topic per branch. "Merge it" authorizes the whole sequence (push the branch, open the PR, merge, delete the branch); anything less, ask. [system, user 2026-11-14]
 20. PR: scan the diff for secrets and internal names before any push. Open with gh pr create (What / Checked body), merge with gh pr merge --merge --delete-branch, then git pull --ff-only and confirm no stray branches. [user 2026-11-14]
 21. Done: run build, tests, linter and paste real output before claiming it. Close with what changed, verified, assumed, unsure. [CLAUDE.md]
+22. Delegation: whoever hands work to an orchestrator, subagent or other process owns watching it. Monitor it until done, confirm it is alive and progressing, and act on a hang, stall or silent stop (restart, take over or report) instead of waiting. [#1099, user 2026-11-24]
