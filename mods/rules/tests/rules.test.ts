@@ -49,6 +49,16 @@ test('U18 source tags stripped', async ($, on) => {
   expect(r.context?.some(c => c.includes('[CLAUDE.md]'))).toBe(false)
 })
 
+test('U18b a [ inside rule text is kept, only the trailing tag goes', async ($, on) => {
+  disk(on, new Map([['card.md', 'RULES\n1. Quote ? * [ always. [CLAUDE.md]\n']]))
+  engine(on)
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context?.some(c => c.includes('1. Quote ? * [ always.') && !c.includes('CLAUDE.md'))).toBe(true)
+})
+
 test('CRLF card and trailing blank lines', async ($, on) => {
   disk(on, new Map([['card.md', 'RULES\r\n1. Ask. [x]\r\n\r\n']]))
   engine(on)
