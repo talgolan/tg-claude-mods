@@ -111,9 +111,11 @@ added later if users ask for it.
 **First run.** When the user file is missing, the mod injects the shipped
 card as today and adds one line to the first prompt's context telling the
 model to offer the interview. A toast points at `/rules:init`. Both happen
-once per session (a flag in `$.state`), so a user who ignores the offer is
-not asked again on every prompt. The mod cannot
-hold a conversation itself, so the interview is the model following written
+once ever: the mod sets an `offered` flag in `$.store` when it shows them. It
+cannot see what the user says to the model, so it cannot know a decline and
+asks only once. There is no offer when `HOME` is unset (no file to build) or
+when the user file exists but has no rules. The mod cannot hold a
+conversation itself, so the interview is the model following written
 instructions.
 
 **Interview.** The order is fixed:
@@ -136,10 +138,10 @@ The profile is not saved. It shapes this interview only; the card is what
 persists. (My call: saving a profile is a second file to keep current, and
 the card already records what the profile led to.)
 
-**Declining.** If the user declines the interview, the mod writes nothing to
-the card. It records the decline in `$.store` (a flag, not a rule), which ends
-the first-run offer in later sessions. The shipped default keeps applying,
-and `/rules:init` still works any time.
+**Ignoring or declining.** The mod writes nothing to the card either way. The
+`offered` flag (a flag, not a rule) is already set when the offer is shown, so
+the offer is not repeated. The shipped default keeps applying, and
+`/rules:init` still works any time.
 
 **An existing file.** `/rules:init` on a user file that exists asks first and
 copies the old file to `card.md.bak-<YYYYmmdd-HHMMSS>` before writing, so a
@@ -340,7 +342,7 @@ Guards: none enabled with no `guards.json`; `no-fable` denies the alias;
 `browser-chromium` without `browserPath` stays off and toasts once; deny text
 carries no rule numbers. Approval: no code path writes `card.md` or
 `guards.json` except through a command the user ran; session start, plugin
-update and a declined interview leave both files byte-equal. The audit's
+update and an ignored offer leave both files byte-equal. The audit's
 mechanical checks (numbering gaps, budget, a cited path that does not exist)
 are code and get unit tests with a deliberately bad card that must fail them.
 

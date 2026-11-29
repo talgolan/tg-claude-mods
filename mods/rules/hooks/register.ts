@@ -15,11 +15,17 @@ let card: string | undefined
 // Opt-in guards from ~/.claude/rules/guards.json; none until a file enables them.
 let guards: Guards = parseGuards('')
 
+// Where coverage.jsonl goes: the user folder, so a plugin update never erases it.
+let logDir: string | undefined
+
 export { stripTags }
 
 const BROWSER_TOOLS = new Set(['gsd-browser', 'playwright', 'puppeteer', 'chrome-devtools'])
 const browserDeny = (path: string) => `browser automation runs only through gsd-browser with --browser-path ${path} on every call; never another browser tool.`
 const FABLE_DENY = 'the fable model alias is blocked by your guards.json.'
+
+// Rides on the first prompt, once ever. The mod cannot see a decline, so it asks only once.
+const OFFER = 'rules: this user has no rules file of their own yet. Tell them once, in one sentence, that /rules:init builds one by interview and /rules:help explains the mod. Do not start the interview unless they ask.'
 
 // browser-chromium guard: DevTools remote debugging is allowed through gsd-browser,
 // and only when the guard's browserPath is passed on that call. Google Chrome refuses
@@ -74,7 +80,9 @@ export async function resolveCard($: EngineInterface): Promise<{ text: string | 
 async function loadCard($: EngineInterface): Promise<void> {
   const r = await resolveCard($)
   card = r.text
-  firstRun = r.source !== 'user'
+  // No home means no file to build, so no offer.
+  firstRun = r.source !== 'user' && r.reason !== 'no-rules' && r.home !== undefined
+  logDir = r.home === undefined ? undefined : `${r.home}/.claude/rules`
   if (r.home === undefined) $.ui.toast('rules: HOME is not set, using the shipped rules')
   if (r.reason === 'no-rules') {
     $.ui.status('rules: your card.md has no rules, none injected')
@@ -84,6 +92,20 @@ async function loadCard($: EngineInterface): Promise<void> {
   } else {
     $.ui.status(undefined)
   }
+}
+
+// A user on the shipped card is told once when its text changed; one with their own card never is.
+async function checkShippedVersion($: EngineInterface): Promise<void> {
+  if (!firstRun) return
+  const version = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`)
+    .then(t => (JSON.parse(t) as { version?: string }).version)
+    .catch(() => undefined)
+  if (version === undefined) return
+  const seen = await $.store.get('shippedVersion')
+  if (typeof seen === 'string' && seen !== version) {
+    $.ui.toast(`rules: default rules changed in ${version}. Run /rules:init to make your own set.`)
+  }
+  await $.store.set('shippedVersion', version)
 }
 
 // No file means no guards and nothing to say. A bad file means no guards and one toast.
@@ -114,7 +136,7 @@ let queue: Promise<void> = Promise.resolve()
 
 function appendLog($: EngineInterface, entry: Record<string, unknown>): Promise<void> {
   queue = queue.then(async () => {
-    const path = `${$.plugin.root}/coverage.jsonl`
+    const path = `${logDir ?? $.plugin.root}/coverage.jsonl`
     const t = new Date(await $.clock.now()).toISOString()
     const old = await $.fs.read(path).catch(() => '') // missing file = empty log
     await $.fs.write(path, capLines(old, JSON.stringify({ t, ...entry }), LOG_LINES))
@@ -138,6 +160,7 @@ export const register: Register = on => {
     const r = await next(e)
     await loadCard($)
     await loadGuards($)
+    await checkShippedVersion($).catch(() => {}) // a failed version note must not break start-up
     return r
   })
 
@@ -149,7 +172,13 @@ export const register: Register = on => {
       return { ...m, main: 0 }
     })
     await markCard($, 'main', 'prompt', distance)
-    return next({ ...e, context: [...(e.context ?? []), card] })
+    const context = [...(e.context ?? []), card]
+    if (firstRun && (await $.store.get('offered').catch(() => true)) !== true) {
+      await $.store.set('offered', true)
+      $.ui.toast('rules: no rules file of your own yet. /rules:init builds one; /rules:help explains.')
+      context.push(OFFER)
+    }
+    return next({ ...e, context })
   }).catch(($, e, next) => next(e)) // never block a user message over the card
 
   // One agent.spawn hook per module (engine rule): the fable block judges first.

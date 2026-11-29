@@ -12,6 +12,7 @@ const CARD = 'RULES\n1. Ask.'
 // path under the test's home, so a user card and a shipped card can both be named card.md.
 const HOME = '/home/u'
 const USER_CARD = `${HOME}/.claude/rules/card.md`
+const LOG = `${HOME}/.claude/rules/coverage.jsonl`
 const GUARDS = `${HOME}/.claude/rules/guards.json`
 const CHROMIUM = '/Applications/Chromium.app/Contents/MacOS/Chromium'
 const GUARDS_ON = JSON.stringify({ enable: ['no-fable', 'browser-chromium'], browserPath: CHROMIUM })
@@ -28,8 +29,14 @@ function disk(on: On, files: Map<string, string>, writes: string[] = []) {
 }
 
 // `home` null stands for HOME unset.
-function engine(on: On, home: string | null = HOME) {
+// The store starts with the first-run offer already shown, so tests that are not about the offer see a bare card.
+function engine(on: On, home: string | null = HOME, store = new Map<string, unknown>([['offered', true]])) {
   on('env.get', () => ({ value: home ?? undefined }))
+  on('store.get', (_, e) => ({ value: store.get(e.key) }))
+  on('store.set', (_, e) => {
+    store.set(e.key, e.value)
+    return { value: undefined }
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
 }
@@ -150,6 +157,113 @@ test('U24 session start never writes the card or guards file', async ($, on) => 
   await $.session.start(START)
 
   expect(writes.filter(p => /card\.md$|guards\.json$/.test(p))).toEqual([])
+})
+
+const OFFER = 'rules: this user has no rules file of their own yet. Tell them once, in one sentence, that /rules:init builds one by interview and /rules:help explains the mod. Do not start the interview unless they ask.'
+
+function toastsOf(on: On) {
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
+  return toasts
+}
+
+test('F1 first run: the offer rides on the first prompt once, one toast', async ($, on) => {
+  const store = new Map<string, unknown>()
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on, HOME, store)
+  const toasts = toastsOf(on)
+  await $.session.start(START)
+
+  const first = await $.prompt.submit(SUBMIT)
+  const second = await $.prompt.submit(SUBMIT)
+
+  expect(first.context).toEqual([CARD, OFFER])
+  expect(second.context).toEqual([CARD])
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toContain('/rules:init')
+  expect(store.get('offered')).toBe(true)
+})
+
+test('F2 offer already shown: no offer, no toast', async ($, on) => {
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on)
+  const toasts = toastsOf(on)
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context).toEqual([CARD])
+  expect(toasts).toEqual([])
+})
+
+test('F3 user card present: no offer and the flag stays unset', async ($, on) => {
+  const store = new Map<string, unknown>()
+  disk(on, new Map([[USER_CARD, 'RULES\n1. Mine.\n'], ['card.md', CARD_MD]]))
+  engine(on, HOME, store)
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context).toEqual(['RULES\n1. Mine.'])
+  expect(store.has('offered')).toBe(false)
+})
+
+test('F4 shipped defaults changed: one toast, version stored; nothing with a user card', async ($, on) => {
+  const store = new Map<string, unknown>([['offered', true], ['shippedVersion', '0.2.0']])
+  disk(on, new Map([['card.md', CARD_MD], ['plugin.json', '{"version":"0.3.0"}']]))
+  engine(on, HOME, store)
+  const toasts = toastsOf(on)
+  await $.session.start(START)
+
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toContain('0.3.0')
+  expect(toasts[0]).toContain('/rules:init')
+  expect(store.get('shippedVersion')).toBe('0.3.0')
+})
+
+test('F4b first ever run stores the version without a toast; a user card is never told', async ($, on) => {
+  const empty = new Map<string, unknown>([['offered', true]])
+  disk(on, new Map([['card.md', CARD_MD], ['plugin.json', '{"version":"0.3.0"}']]))
+  engine(on, HOME, empty)
+  const toasts = toastsOf(on)
+  await $.session.start(START)
+  expect(toasts).toEqual([])
+  expect(empty.get('shippedVersion')).toBe('0.3.0')
+})
+
+test('F4c a user card is never told about shipped changes', async ($, on) => {
+  const store = new Map<string, unknown>([['offered', true], ['shippedVersion', '0.2.0']])
+  disk(on, new Map([[USER_CARD, 'RULES\n1. Mine.\n'], ['card.md', CARD_MD], ['plugin.json', '{"version":"0.3.0"}']]))
+  engine(on, HOME, store)
+  const toasts = toastsOf(on)
+  await $.session.start(START)
+
+  expect(toasts).toEqual([])
+  expect(store.get('shippedVersion')).toBe('0.2.0')
+})
+
+test('F5 the log lives in the user folder', async ($, on) => {
+  const writes: string[] = []
+  on('clock.now', () => ({ value: T0 }))
+  disk(on, new Map([['card.md', CARD_MD]]), writes)
+  engine(on)
+  await $.session.start(START)
+  await $.prompt.submit(SUBMIT)
+
+  expect(writes).toContain(LOG)
+})
+
+test('F5b without HOME the log stays in the plugin root', async ($, on) => {
+  const writes: string[] = []
+  on('clock.now', () => ({ value: T0 }))
+  disk(on, new Map([['card.md', CARD_MD]]), writes)
+  engine(on, null)
+  await $.session.start(START)
+  await $.prompt.submit(SUBMIT)
+
+  const log = writes.find(p => p.endsWith('coverage.jsonl'))
+  expect(log).toBeDefined()
+  expect(log).not.toContain('/home/u/')
 })
 
 // Engine stand-ins for tool calls and spawns. `size` is the next result's text length.
@@ -454,7 +568,7 @@ const T0 = Date.UTC(2026, 9, 27, 12, 0, 0) // 2026-10-27T12:00:00.000Z
 
 async function logged($: Engine, on: On, log?: string) {
   const files = new Map([['card.md', CARD_MD]])
-  if (log !== undefined) files.set('coverage.jsonl', log)
+  if (log !== undefined) files.set(LOG, log)
   on('clock.now', () => ({ value: T0 }))
   disk(on, files)
   engine(on)
@@ -462,7 +576,7 @@ async function logged($: Engine, on: On, log?: string) {
   on('turn.complete', () => ({ text: '' }))
   const box = tools(on)
   await $.session.start(START)
-  const lines = () => (files.get('coverage.jsonl') ?? '').split('\n').filter(Boolean).map(l => JSON.parse(l))
+  const lines = () => (files.get(LOG) ?? '').split('\n').filter(Boolean).map(l => JSON.parse(l))
   return { box, files, lines }
 }
 
@@ -525,7 +639,7 @@ test('U15b first write with no file, Focus 5 end with no start heard', async ($,
 
   await $.turn.complete(end('t4', 'a4'))
 
-  expect(files.get('coverage.jsonl')?.split('\n')).toEqual([
+  expect(files.get(LOG)?.split('\n')).toEqual([
     '{"t":"2026-10-27T12:00:00.000Z","event":"turn","loop":"a4","turnId":"t4","card":false,"callsBeforeCard":0,"uncovered":true}',
     '',
   ])
