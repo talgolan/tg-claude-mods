@@ -209,7 +209,7 @@ Every command that can lead to a write states, in its own words, the Approval ru
 - [ ] **Step 3: Write `commands/suggest.md`**: `$ARGUMENTS` is `N` (default 5); the same consent line with N; call `recent_user_messages`; propose candidate rules for repeated corrections only, each with count and example, skipping any a card rule already covers; one yes/no per candidate; append accepted ones as the next numbers; show the full card, second yes, backup, write.
 - [ ] **Step 4: Write `commands/audit.md`**: call `check_card` and report its findings; then judge, rule by rule, clarity (two readings, more than one instruction, undefined terms), relevance (to the user's work as they describe it), conflicts, and accuracy beyond paths; offer the optional scan only after the consent line; present every finding with a proposed fix; apply a fix only through the Approval flow.
 - [ ] **Step 5: Write the failing tests** in `tests/commands.test.ts` reading files with `$.fs`: `commands/help.md` mentions `/rules:init`, `/rules:suggest`, `/rules:audit`, `/rules:help`, `~/.claude/rules/card.md` and `guards.json`; for every `*.md` listed in `commands/`, `/rules:<name>` appears in `help.md` (the drift test promised in the spec); shipped `card.md` has `hasRules`, is under 4,000 characters, and `checkCard(text, () => true)` returns `[]`; every command file that can write (`init`, `suggest`, `audit`) contains the words `second yes` or its equivalent phrase `show the full card`, and `backup`.
-- [ ] **Step 6: Run** `claude plugin test mods/rules`. Expected: the card test FAILS (old card is 3,716 characters and has tags, which should pass, so make the assertion count rules: exactly 12) and the drift test passes only once all four files exist.
+- [ ] **Step 6: Run** `claude plugin test mods/rules`. Expected: the card test FAILS (the old card has 21 rules and source tags; the test asserts exactly 12 rules and no `[` tag at line ends) and the drift test FAILS until all four command files exist.
 - [ ] **Step 7: Replace `card.md`** with exactly this text (no source tags):
 
 ```
@@ -225,10 +225,9 @@ RULES (every message)
 9. Long docs to disk piece by piece; commit each on a non-default branch. Spec or plan: get it reviewed, apply findings, then ask approval.
 10. Git: commit or push only when asked (rule 9 excepted). On the default branch, branch before the first commit; one topic per branch. After a merge, confirm no stray branches remain.
 11. Before any push: scan the diff for secrets and internal names.
-12. Done: run build, tests, linter and paste real output before claiving it. Close with what changed, verified, assumed, unsure.
+12. Done: run build, tests, linter and paste real output before claiming it. Close with what changed, verified, assumed, unsure.
 ```
 
-(The word "claiving" above is a typo in this plan; the card text is "claiming".)
 - [ ] **Step 8: Run** `claude plugin test mods/rules`. Expected: all PASS.
 - [ ] **Step 9: Commit** (`rules: init, suggest, audit and help commands; shipped card is the 12 generic rules`).
 
