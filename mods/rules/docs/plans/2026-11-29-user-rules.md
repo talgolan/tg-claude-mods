@@ -191,3 +191,45 @@ Check definitions, all on the raw text:
 - [ ] **Step 5: Commit** (`rules: tool for the audit's mechanical checks`).
 
 ---
+
+### Task 7: The four commands and the shipped default card
+
+**Files:**
+- Create: `mods/rules/commands/init.md`, `suggest.md`, `audit.md`, `help.md`, `mods/rules/tests/commands.test.ts`
+- Modify: `mods/rules/card.md` (replaced by the 12 generic rules below)
+
+**Interfaces:**
+- Consumes: tools `mcp__rules__recent_user_messages` and `mcp__rules__check_card` (Tasks 5, 6); the spec sections "First run and /rules:init", "/rules:suggest", "Approval", "Writing good rules", "/rules:audit", "/rules:help".
+- Produces: slash commands `/rules:init`, `/rules:suggest [N]`, `/rules:audit`, `/rules:help` (Task 1 confirmed they load under these names). Each file has frontmatter `description` (one line) and, for suggest, `argument-hint: [N]`.
+
+Every command that can lead to a write states, in its own words, the Approval rules from the spec: one change per question, the user's yes to that exact text, then the full card or a diff and a second yes, a timestamped backup of an existing file first, an unclear reply is a no, never write otherwise.
+
+- [ ] **Step 1: Write `commands/help.md`.** Body: the seven items of the spec's "/rules:help" section as the text the model prints verbatim, tool calls forbidden. No other behaviour.
+- [ ] **Step 2: Write `commands/init.md`** with these ordered steps as instructions to the model: (1) if `~/.claude/rules/card.md` exists, say so and ask before continuing; (2) ask the open question `What kind of work do you mostly do with Claude?`, follow up one question at a time until it can describe the user's work and preferences in a few lines, say that summary back and ask if it is right; (3) ask the scan consent line from the spec ("Scan your 5 most recent sessions, from any project, for rules you keep correcting? Your messages in them go to the model you are using now."), and only on a yes call `recent_user_messages` with `count: 5` and pass the profile into its own judgement of which corrections are lasting preferences; (4) start from the shipped generic rules, propose each drop, edit or addition as its own yes/no question held to the "Writing good rules" bar, each suggested rule carrying its count and one example; (5) show the full card, get a second yes, back up any existing file, write `~/.claude/rules/card.md`; (6) ask about `guards.json` only if the user mentioned a model or browser restriction.
+- [ ] **Step 3: Write `commands/suggest.md`**: `$ARGUMENTS` is `N` (default 5); the same consent line with N; call `recent_user_messages`; propose candidate rules for repeated corrections only, each with count and example, skipping any a card rule already covers; one yes/no per candidate; append accepted ones as the next numbers; show the full card, second yes, backup, write.
+- [ ] **Step 4: Write `commands/audit.md`**: call `check_card` and report its findings; then judge, rule by rule, clarity (two readings, more than one instruction, undefined terms), relevance (to the user's work as they describe it), conflicts, and accuracy beyond paths; offer the optional scan only after the consent line; present every finding with a proposed fix; apply a fix only through the Approval flow.
+- [ ] **Step 5: Write the failing tests** in `tests/commands.test.ts` reading files with `$.fs`: `commands/help.md` mentions `/rules:init`, `/rules:suggest`, `/rules:audit`, `/rules:help`, `~/.claude/rules/card.md` and `guards.json`; for every `*.md` listed in `commands/`, `/rules:<name>` appears in `help.md` (the drift test promised in the spec); shipped `card.md` has `hasRules`, is under 4,000 characters, and `checkCard(text, () => true)` returns `[]`; every command file that can write (`init`, `suggest`, `audit`) contains the words `second yes` or its equivalent phrase `show the full card`, and `backup`.
+- [ ] **Step 6: Run** `claude plugin test mods/rules`. Expected: the card test FAILS (old card is 3,716 characters and has tags, which should pass, so make the assertion count rules: exactly 12) and the drift test passes only once all four files exist.
+- [ ] **Step 7: Replace `card.md`** with exactly this text (no source tags):
+
+```
+RULES (every message)
+1. A rule is unclear, two conflict, or a requirement is ambiguous: stop and ask one specific question. Never pick silently.
+2. Verify APIs, flags, keys in source. No recall. New dependency: stop and ask.
+3. Simplest solution, smallest diff. Reuse an existing helper before writing one. No over-engineering, no drive-by refactors; mention, don't fix.
+4. Widening a validated range: grep whole repo for the old constraint.
+5. Bug: reproduce it first. The fix gets a test that fails before, passes after.
+6. Tests must be able to fail. Never weaken or skip one.
+7. Auth, crypto, secrets, SQL, input: minimum code, flag for review.
+8. Delegation: whoever hands work to a subagent or other process owns watching it. Monitor until done, confirm it is alive and progressing, and act on a hang, stall or silent stop (restart, take over or report) instead of waiting.
+9. Long docs to disk piece by piece; commit each on a non-default branch. Spec or plan: get it reviewed, apply findings, then ask approval.
+10. Git: commit or push only when asked (rule 9 excepted). On the default branch, branch before the first commit; one topic per branch. After a merge, confirm no stray branches remain.
+11. Before any push: scan the diff for secrets and internal names.
+12. Done: run build, tests, linter and paste real output before claiving it. Close with what changed, verified, assumed, unsure.
+```
+
+(The word "claiving" above is a typo in this plan; the card text is "claiming".)
+- [ ] **Step 8: Run** `claude plugin test mods/rules`. Expected: all PASS.
+- [ ] **Step 9: Commit** (`rules: init, suggest, audit and help commands; shipped card is the 12 generic rules`).
+
+---
