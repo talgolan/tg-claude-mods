@@ -19,6 +19,7 @@
 - Card budget: about 4,000 characters (1,000 tokens).
 - Plugin version bumps `0.2.6` to `0.3.0` in `mods/rules/.claude-plugin/plugin.json`.
 - Existing rule and tag behaviour (`stripTags`, hard-block logic for hooks, coverage log format) is unchanged except where a task says so.
+- Test baseline measured 2026-11-29 before any change: `claude plugin test mods/rules` gives 26 pass, 0 fail. Every task ends with that command and no earlier test may be skipped or weakened. (`bun test mods/rules` does not work outside the host.)
 - Shell is zsh; every shell step in this plan is one command per call.
 
 ## Review Focus
@@ -72,7 +73,7 @@ Settles the two unverified items in the spec. If either fails, stop and report: 
 - Create: `mods/rules/hooks/user-files.ts`, `mods/rules/tests/user-files.test.ts`
 
 **Interfaces:**
-- Produces in `user-files.ts`: `hasRules(text: string): boolean` (true when some line starts with `<digits>.`).
+- Produces in `user-files.ts`: `hasRules(text: string): boolean` (true when some line starts with `<digits>.`). `stripTags` moves here from `register.ts` (same body), and `register.ts` re-exports it (`export { stripTags } from './user-files'`) so existing imports and tests keep working; `user-files.ts` must not import from `register.ts`.
 - Produces in `register.ts`: `resolveCard($: EngineInterface): Promise<{ text: string | undefined; source: 'user' | 'shipped' | 'none'; home: string | undefined }>`, and an exported module flag `firstRun: boolean` (true unless `source === 'user'`) that Task 4 reads.
 
 - [ ] **Step 1: Make the test helpers path-aware.** `disk(on, files)` matches an exact `e.path` key first and falls back to the basename, so existing tests keep working while new ones can hold a user card and a shipped card both named `card.md`. `engine(on, home = '/home/u')` also hooks `env.get` to return `{ value: home }` (pass `undefined` for the unset case).
@@ -173,7 +174,7 @@ Only what code can decide goes here. Clarity, relevance, conflicts and accuracy 
 - Modify: `mods/rules/hooks/user-files.ts`, `mods/rules/hooks/tools.ts`, `mods/rules/tests/user-files.test.ts`, `mods/rules/tests/tools.test.ts`
 
 **Interfaces:**
-- Consumes: `hasRules` (Task 2), `stripTags` from `register.ts`, the tool registration pattern from Task 5.
+- Consumes: `hasRules` and `stripTags` from `user-files.ts` (Task 2), the tool registration pattern from Task 5.
 - Produces in `user-files.ts`: `type Finding = { rule?: number; kind: 'numbering' | 'duplicate' | 'size' | 'structure' | 'missing-path'; message: string }` and `checkCard(text: string, exists: (path: string) => boolean): Finding[]`. `text` is the raw card (tags still on); `exists` is already home-expanded by the caller.
 - Produces in `tools.ts`: tool `check_card` (no input). It reads the user card; with none it answers `no user card; nothing to check`. Otherwise it answers one line per finding, `rule <n>: <kind>: <message>` (no rule number for card-wide findings), or `no mechanical problems`. Paths in rules are checked with `$.fs.exists` and passed through `exists` synchronously by pre-resolving them before calling `checkCard`.
 
