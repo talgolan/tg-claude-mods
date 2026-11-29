@@ -101,11 +101,25 @@ not asked again on every prompt. The mod cannot
 hold a conversation itself, so the interview is the model following written
 instructions.
 
-**Interview.** The model asks, one question at a time: the user's stack and
-shell, how they use git, what an agent has done that annoyed them, and
-whether they want hard rules on testing, security or delegation. It starts
-from the shipped generic rules and lets the user drop, edit or add. Before
-writing, it shows the full card and asks for a yes.
+**Interview.** The order is fixed:
+
+1. **Profile first.** The opening question is open, with nothing to pick
+   from: "What kind of work do you mostly do with Claude?" The model may ask
+   follow-up questions to refine the answer (stack, shell, team or solo, how
+   they use git, what an agent has done that annoyed them), one at a time,
+   and stops when it can describe the user's work and preferences in a few
+   lines. It says that summary back and asks if it is right.
+2. **Scan consent** (see Past sessions), if the user wants it. The profile
+   is given to the scan prompt as context, so the scan can tell a correction
+   that reflects a lasting preference from one that belongs to a single task.
+3. **Build the card.** The model starts from the shipped generic rules and
+   uses the profile to propose drops, edits and additions (a user who writes
+   Python gets no `bun` rule; a solo user may drop the delegation rule).
+   Before writing, it shows the full card and asks for a yes.
+
+The profile is not saved. It shapes this interview only; the card is what
+persists. (My call: saving a profile is a second file to keep current, and
+the card already records what the profile led to.)
 
 **Declining.** If the user declines, `/rules:init` writes the shipped default
 into the user file. That ends the first-run prompt, and the user can edit the
@@ -115,10 +129,11 @@ file later.
 copies the old file to `card.md.bak-<YYYYmmdd-HHMMSS>` before writing, so a
 second run does not overwrite the first backup.
 
-**Past sessions.** Near the start the interview asks: "Scan your 5 most recent
+**Past sessions.** After the profile, and before any scan, the interview asks: "Scan your 5 most recent
 sessions, from any project, for rules you keep correcting? Your messages in
-them go to the model you are using now." A no skips the scan. A yes runs the same pass as `/rules:suggest`
-and feeds its candidates into the interview.
+them go to the model you are using now." A no skips the scan. A yes runs
+the same pass as `/rules:suggest` and feeds its candidates into the
+interview.
 
 ## /rules:suggest
 
@@ -164,14 +179,20 @@ reads, no model call, no writes. It says, in this order:
    them in front of the model on every message and again after long tool
    output, so they survive a long session. Plugin updates never touch that
    file.
-3. **Commands.** `/rules:init` (interview, builds your file), `/rules:suggest
+3. **The interview.** `/rules:init` first asks what kind of work you mostly
+   do with Claude, and follow-up questions if it needs them. It uses your
+   answers to choose which starting rules fit you, and to judge which of your
+   past corrections are lasting preferences. Then it asks whether to scan
+   past sessions, and only then builds your file. Your answers are not
+   stored; the rules are.
+4. **Commands.** `/rules:init` (interview, builds your file), `/rules:suggest
    [N]` (proposes rules from your N newest sessions, default 5),
    `/rules:help` (this text).
-4. **What leaves your machine.** Only after you say yes, your own messages
+5. **What leaves your machine.** Only after you say yes, your own messages
    from the scanned sessions, whichever project they are in, go to the model
    you are using. You approve the
    exact wording of every rule before it is saved.
-5. **Where things are.** The user file path, `guards.json`, the shipped default
+6. **Where things are.** The user file path, `guards.json`, the shipped default
    as a fallback, and the log folder.
 
 The text lives in one file in the plugin so the doc and the command cannot
