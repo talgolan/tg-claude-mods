@@ -77,3 +77,52 @@ added later if users ask for it.
   access is refused, this design needs rework before any code.
 - Whether a plugin that ships hooks can also ship skills and commands
   (`/rules:init`, `/rules:suggest`) in the same folder.
+
+## First run and /rules:init
+
+**First run.** When the user file is missing, the mod injects the shipped
+card as today and adds one line to the first prompt's context telling the
+model to offer the interview. A toast points at `/rules:init`. The mod cannot
+hold a conversation itself, so the interview is the model following written
+instructions.
+
+**Interview.** The model asks, one question at a time: the user's stack and
+shell, how they use git, what an agent has done that annoyed them, and
+whether they want hard rules on testing, security or delegation. It starts
+from the shipped generic rules and lets the user drop, edit or add. Before
+writing, it shows the full card and asks for a yes.
+
+**Declining.** If the user declines, `/rules:init` writes the shipped default
+into the user file. That ends the first-run prompt, and the user can edit the
+file later.
+
+**An existing file.** `/rules:init` on a user file that exists asks first and
+copies the old file to `card.md.bak` before writing.
+
+**Past sessions.** Near the start the interview asks: "Scan your 5 most recent
+sessions for rules you keep correcting? Their text goes to the model you are
+using now." A no skips the scan. A yes runs the same pass as `/rules:suggest`
+and feeds its candidates into the interview.
+
+## /rules:suggest
+
+`/rules:suggest [N]` reads the N most recent sessions (default 5), looks for
+the user's own corrections and repeated instructions ("no, don't", "why did
+you", "stop doing X", "always Y"), and proposes candidate rules. The user
+accepts or rejects each. Accepted rules are appended to the user file as the
+next numbers. Nothing is written without the yes.
+
+**How the scan works.**
+- Session files are listed from `~/.claude/projects/` with `$.fs.list` and
+  ordered by modification time.
+- The mod reads user messages only, in chunks (a read is capped at 4 MiB), and
+  drops tool results, which hold most of the bytes and most of the secrets.
+- A cheap model (`$.model.complete`) reads batches and returns recurring
+  corrections with a count and one example each. The count and example show
+  the user why a rule was proposed.
+- Output cap: the newest N sessions, and a ceiling on characters sent per
+  scan, so one huge session cannot dominate.
+
+**Privacy.** Transcripts can hold secrets and internal names. The scan sends
+only the user's own messages, only after a yes, and says so before it starts.
+This part needs security review before release.
