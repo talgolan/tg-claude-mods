@@ -43,3 +43,24 @@
 | `scripts/manual-test-rules-probe.zsh`, `manual-test-rules-init.zsh` | create: human checks (card rule 13) |
 
 ---
+
+### Task 1: Probes (gate for everything after)
+
+Settles the two unverified items in the spec. If either fails, stop and report: the design needs rework before any other task.
+
+**Files:**
+- Create: `mods/rules/hooks/probe.ts`, `mods/rules/commands/probe.md`, `mods/rules/scripts/manual-test-rules-probe.zsh` (all deleted at the end of this task)
+- Modify: `mods/rules/hooks/hooks.json` (add `./probe.ts` to `modules`, removed again at the end), `mods/rules/docs/specs/2026-11-29-user-rules-design.md` (Unverified section)
+
+**Interfaces:**
+- Produces: a recorded yes or no for (a) `$.fs` writing and listing under `${HOME}/.claude`, (b) a markdown file `commands/probe.md` appearing as `/rules:probe`.
+
+- [ ] **Step 1: Write the probe module.** `hooks/probe.ts` exports `register: Register`. On `session.start`, after `next(e)`, it gets `HOME` with `$.env.get("HOME")`, then tries in separate try blocks: `$.fs.write(`${home}/.claude/rules/.probe`, 'x')`, `$.fs.read` of it back, and `$.fs.list(`${home}/.claude/projects`)`. It logs one line with `$.ui.log`: `probe: home=<v> write=OK|<error> read=OK|<error> list=<count>|<error>`.
+- [ ] **Step 2: Write `commands/probe.md`** with a one-line description frontmatter and the body "Reply with exactly: PROBE-OK".
+- [ ] **Step 3: Write `scripts/manual-test-rules-probe.zsh`** per card rule 13 (`#!/bin/zsh`, `set -eu`, log to `logs/manual-test-rules-probe-<YYYYmmdd-HHMMSS>.log`, `trap` EXIT printing PASS or FAIL, `logs/` already in `.gitignore`). It runs `claude --plugin-dir "$PWD/mods/rules"`, then asks y/n: "Did a 'probe: write=OK read=OK list=<n>' line appear?" and "Did /rules:probe appear in the typeahead and answer PROBE-OK?". Any n makes it FAIL.
+- [ ] **Step 4: Hand the script to the user.** They run it and say done. Read the log yourself.
+- [ ] **Step 5: Gate.** Both y: continue. Any n: stop, report the log lines, do nothing further. If only (b) failed, the fallback is `$.command.register({ name })` with names `rules-init` etc. served by a `command.run` hook returning `{ text, context }`; report that instead of switching silently.
+- [ ] **Step 6: Clean up and record.** Delete the three probe files, remove `./probe.ts` from `hooks.json`. In the spec's Unverified section replace the two items with the measured results (mark them *measured*), and note that `FsEntry` carries `mtimeMs`, so no `$.fs.stat` is needed to order sessions.
+- [ ] **Step 7: Commit** (`rules: probe results, fs outside plugin root and markdown commands`).
+
+---
