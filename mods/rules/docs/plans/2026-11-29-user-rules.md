@@ -116,3 +116,29 @@ Settles the two unverified items in the spec. If either fails, stop and report: 
 - [ ] **Step 7: Commit** (`rules: guards are opt-in through guards.json, deny text without rule numbers`).
 
 ---
+
+### Task 4: First-run offer, default-change toast, log location
+
+**Deviation from the approved spec, decided here:** the spec says declining the interview sets a flag in `$.store`. A mod cannot see what the user says to the model, so it cannot know a decline. Instead the offer is injected once ever (the flag is set when the offer is shown), and `/rules:help` and `/rules:init` stay available. Step 7 rewrites the spec paragraph to match; flag this to the author at review.
+
+**Files:**
+- Modify: `mods/rules/hooks/register.ts` (`prompt.submit` hook, `loadCard`, `appendLog` at line 87), `mods/rules/tests/rules.test.ts`, `mods/rules/docs/specs/2026-11-29-user-rules-design.md`
+
+**Interfaces:**
+- Consumes: `firstRun` and `home` from `resolveCard` (Task 2).
+- Produces: `$.store` keys `offered` (boolean) and `shippedVersion` (string); constant `OFFER` (the context line below); module variable `logDir` used by `appendLog`.
+
+- [ ] **Step 1: Write failing tests** (a `memStore(on)` helper in the test file backs `store.get`, `store.set` with a Map):
+  - `F1`: no user card, store empty: the first `prompt.submit` context ends with `OFFER`, the second does not; exactly one toast mentions `/rules:init`.
+  - `F2`: store already has `offered: true`: no `OFFER`, no toast.
+  - `F3`: user card present: no `OFFER`, nothing written to `offered`.
+  - `F4`: no user card, store `shippedVersion: '0.2.0'`, plugin manifest version `'0.3.0'`: one toast containing `0.3.0` and `/rules:init`, and the store now holds `'0.3.0'`. Same setup with a user card: no toast.
+  - `F5`: `coverage.jsonl` is written at `/home/u/.claude/rules/coverage.jsonl`; with `HOME` unset it is written at `${plugin.root}/coverage.jsonl`.
+- [ ] **Step 2: Run** `claude plugin test mods/rules`. Expected: F1-F5 FAIL.
+- [ ] **Step 3: Implement.** `OFFER` is exactly: `rules: this user has no rules file of their own yet. Tell them once, in one sentence, that /rules:init builds one by interview and /rules:help explains the mod. Do not start the interview unless they ask.` It joins the first `prompt.submit` context after the card when `firstRun` is true and `$.store.get('offered')` is not true, then sets `offered`. On `session.start` with no user card, read the version from `${$.plugin.root}/.claude-plugin/plugin.json`; if the stored `shippedVersion` is defined and differs, toast ``Default rules changed in <version>. Run /rules:init to make your own set.``; always store the current version. `appendLog` writes to `${logDir}/coverage.jsonl` where `logDir` is `${home}/.claude/rules` or `$.plugin.root` when `home` is undefined.
+- [ ] **Step 4: Run** `claude plugin test mods/rules`. Expected: all PASS.
+- [ ] **Step 5: Commit** (`rules: first-run offer, default-change toast, log moves to the user folder`).
+- [ ] **Step 6: Rewrite the spec's "First run" and "Declining" paragraphs** to the once-ever behaviour above, and the Testing paragraph's "declined interview" wording to "ignored offer".
+- [ ] **Step 7: Commit** (`rules: spec follows once-ever offer`).
+
+---
