@@ -52,13 +52,16 @@ export async function recentUserMessages($: EngineInterface, count: number, chun
   return out.length > MAX_CHARS ? out.slice(0, MAX_CHARS) + '[truncated]' : out
 }
 
+// A registered tool answers with a string result; an object is refused ("does not match its output shape").
+export const answer = (text: string) => ({ result: text, text })
+
 export function serveTools(on: On): void {
   on('tool.run', { tool: TOOL }, async ($, e) => {
     const asked = Math.trunc(Number((e as unknown as { count?: unknown }).count))
     const count = Number.isFinite(asked) && asked >= 1 ? Math.min(asked, 50) : 5
-    return { result: {}, text: await recentUserMessages($, count) }
+    return answer(await recentUserMessages($, count))
   }).catch(() => ({ deny: 'rules: the scan tool failed' }))
-  on('tool.run', { tool: CHECK }, async $ => ({ result: {}, text: await checkUserCard($) })).catch(() => ({ deny: 'rules: the card check failed' }))
+  on('tool.run', { tool: CHECK }, async $ => answer(await checkUserCard($))).catch(() => ({ deny: 'rules: the card check failed' }))
 }
 
 export async function checkUserCard($: EngineInterface): Promise<string> {

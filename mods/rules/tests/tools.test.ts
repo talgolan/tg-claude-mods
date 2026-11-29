@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { checkUserCard, declareTools, recentUserMessages } from '../hooks/tools'
+import { answer, checkUserCard, declareTools, recentUserMessages } from '../hooks/tools'
 
 const PROJECTS = '/home/u/.claude/projects'
 const entry = (name: string, size = 0, mtimeMs = 1, kind: 'file' | 'dir' = 'file') => ({ name, kind, size, mtimeMs, isLink: false })
@@ -103,4 +103,9 @@ test('T8 check_card on a sound card', async () => {
   const text = await checkUserCard(fake(new Map(), new Map([[USER_CARD, 'RULES\n1. Ask first.\n']])).$)
 
   expect(text).toBe('no mechanical problems')
+})
+
+test('T9 a tool answer carries a string result, which the engine requires for a registered tool', () => {
+  expect(typeof answer('hi').result).toBe('string')
+  expect(answer('hi').text).toBe('hi')
 })
