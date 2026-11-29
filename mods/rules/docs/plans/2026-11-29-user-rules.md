@@ -142,3 +142,25 @@ Settles the two unverified items in the spec. If either fails, stop and report: 
 - [ ] **Step 7: Commit** (`rules: spec follows once-ever offer`).
 
 ---
+
+### Task 5: Tool `recent_user_messages` (the scan's reader)
+
+**Measured on 4 real sessions in this repo's project folder** (jq over the `.jsonl` files): the user's typed prompts are rows `{ "type": "user", "message": { "content": <string> } }`; tool results are `type: "user"` rows whose `content` is an array starting with a `tool_result` block; hook-injected context (the rules card) sits in separate `type: "attachment"` rows. No typed user row contained `<system-reminder>`. So filtering by row type and content shape removes both the tool results and the injected text; no tag stripping is needed.
+
+**Files:**
+- Modify: `mods/rules/hooks/user-files.ts`, `mods/rules/tests/user-files.test.ts`, `mods/rules/hooks/hooks.json` (add `./tools.ts` to `modules`), `mods/rules/docs/specs/2026-11-29-user-rules-design.md` (How the scan works: say injected text is in attachment rows, measured)
+- Create: `mods/rules/hooks/tools.ts`, `mods/rules/tests/tools.test.ts`
+
+**Interfaces:**
+- Produces in `user-files.ts`: `extractUserMessages(jsonl: string): string[]` (oldest first, de-duplicated, unparseable lines skipped).
+- Produces in `tools.ts`: `register: Register` that calls `$.tool.register` for `recent_user_messages` (`isDeferred: false`, input `{ count?: integer }`, default 5, clamped to 1-50) and serves it from a `tool.run` hook on `{ tool: 'mcp__rules__recent_user_messages' }`. Read `ToolSpec` and the `tool.run` result type in the types file before writing it. The answer is plain text: one block per session, newest session first, each headed `## <project folder> / <session id> / <ISO date>`, then one user message per paragraph. Total answer capped at 60,000 characters, ending with `[truncated]` when cut.
+
+- [ ] **Step 1: Write failing pure tests** for `extractUserMessages`, with hand-written rows: a typed string row is kept; a `tool_result` array row, an `attachment` row, an `assistant` row and a `permission-mode` row are dropped; an array row with a `{ type: 'text', text }` block is kept; a half-cut line is skipped without throwing; the same text twice appears once.
+- [ ] **Step 2: Write failing tool tests** in `tests/tools.test.ts` with a faked `fs.list` and `fs.read`: two project folders hold sessions with different `mtimeMs`; `count: 2` returns the two newest overall, from different folders, newest first; a missing `projects` folder returns the text `no sessions found` and does not throw; an answer over the cap ends in `[truncated]`; a session file larger than one chunk is read with `offset` and `length` and its messages are all returned.
+- [ ] **Step 3: Run** `claude plugin test mods/rules`. Expected: the new tests FAIL.
+- [ ] **Step 4: Implement `extractUserMessages`.** Split on newlines, `JSON.parse` each in a try, keep rows with `type === 'user'` and either a string `message.content` or an array whose blocks are all `type: 'text'` (join their text), drop blank text, de-duplicate with a `Set`.
+- [ ] **Step 5: Implement the tool.** List `${home}/.claude/projects`, list each folder, keep `.jsonl` files, sort by `mtimeMs` descending, take `count`. Read each file in 4 MiB `$.fs.read` ranges (`offset`, `length`) and join the text; a cut multibyte character becomes U+FFFD, and a line it breaks fails to parse and is skipped.
+- [ ] **Step 6: Run** `claude plugin test mods/rules`. Expected: all PASS. Also run `claude plugin validate mods/rules` and paste its output.
+- [ ] **Step 7: Commit** (`rules: tool that reads the user's recent messages across projects`).
+
+---
