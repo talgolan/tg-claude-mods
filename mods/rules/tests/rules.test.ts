@@ -32,6 +32,7 @@ function disk(on: On, files: Map<string, string>, writes: string[] = []) {
 // The store starts with the first-run offer already shown, so tests that are not about the offer see a bare card.
 function engine(on: On, home: string | null = HOME, store = new Map<string, unknown>([['offered', true]])) {
   on('env.get', () => ({ value: home ?? undefined }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__rules__${e.name}` } }))
   on('store.get', (_, e) => ({ value: store.get(e.key) }))
   on('store.set', (_, e) => {
     store.set(e.key, e.value)

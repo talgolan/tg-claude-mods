@@ -169,9 +169,11 @@ next numbers. Nothing is written without the yes.
   other clients' and employers', the consent line names it (see Privacy).
 - The mod reads user messages only, in chunks (a read is capped at 4 MiB). It
   drops tool-result rows, which hold most of the bytes and most of the
-  secrets. It also strips text that hooks inject into user rows (this very
-  card rides on every prompt) and de-duplicates identical blocks, so the scan
-  sees what the user typed and not what the harness added.
+  secrets. Hook-injected text (this very card rides on every prompt) is not
+  in user rows at all: *measured* on four real sessions, it sits in separate
+  `attachment` rows, and typed prompts are `type: "user"` rows with string
+  content. Filtering by row shape therefore leaves what the user typed; the
+  mod also de-duplicates identical blocks.
 - A cheap model (`$.model.complete`) reads batches and returns recurring
   corrections with a count and one example each. The count and example show
   the user why a rule was proposed.

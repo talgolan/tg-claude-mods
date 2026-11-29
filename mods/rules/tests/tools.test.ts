@@ -1,0 +1,86 @@
+import { expect, test } from 'claude-code/testing'
+import { declareTools, recentUserMessages } from '../hooks/tools'
+
+const PROJECTS = '/home/u/.claude/projects'
+const entry = (name: string, size = 0, mtimeMs = 1, kind: 'file' | 'dir' = 'file') => ({ name, kind, size, mtimeMs, isLink: false })
+const user = (text: string) => JSON.stringify({ type: 'user', message: { content: text } })
+
+// Stubs only the boundaries the tool touches: env, a projects tree on disk, and tool registration.
+function fake(dirs: Map<string, ReturnType<typeof entry>[]>, files: Map<string, string>, home: string | null = '/home/u') {
+  const registered: { name: string; isDeferred?: boolean; inputSchema: Record<string, unknown> }[] = []
+  const $ = {
+    env: { get: async () => home ?? undefined },
+    fs: {
+      list: async (p: string) => dirs.get(p) ?? Promise.reject(new Error(`ENOENT: ${p}`)),
+      read: async (p: string, o?: { offset?: number; length?: number }) => {
+        const text = files.get(p)
+        if (text === undefined) throw new Error(`ENOENT: ${p}`)
+        const from = o?.offset ?? 0
+        return text.slice(from, o?.length === undefined ? undefined : from + o.length)
+      },
+    },
+    tool: { register: async (spec: (typeof registered)[number]) => { registered.push(spec) } },
+  } as never
+  return { $, registered }
+}
+
+function twoProjects() {
+  const s1 = user('first A')
+  const s2 = user('second A')
+  const s3 = user('third B')
+  const dirs = new Map([
+    [PROJECTS, [entry('projA', 0, 1, 'dir'), entry('projB', 0, 1, 'dir')]],
+    [`${PROJECTS}/projA`, [entry('s1.jsonl', s1.length, 100), entry('s2.jsonl', s2.length, 300), entry('notes.txt', 5, 999)]],
+    [`${PROJECTS}/projB`, [entry('s3.jsonl', s3.length, 200)]],
+  ])
+  const files = new Map([[`${PROJECTS}/projA/s1.jsonl`, s1], [`${PROJECTS}/projA/s2.jsonl`, s2], [`${PROJECTS}/projB/s3.jsonl`, s3]])
+  return { dirs, files }
+}
+
+test('T1 the newest N sessions across projects, newest first', async () => {
+  const { dirs, files } = twoProjects()
+
+  const text = await recentUserMessages(fake(dirs, files).$, 2)
+
+  expect(text).toContain('## projA / s2 / 1970-01-01T00:00:00.300Z')
+  expect(text).toContain('## projB / s3 / 1970-01-01T00:00:00.200Z')
+  expect(text.indexOf('second A')).toBeLessThan(text.indexOf('third B'))
+  expect(text).not.toContain('first A')
+})
+
+test('T2 no projects folder: a plain answer, no throw', async () => {
+  expect(await recentUserMessages(fake(new Map(), new Map()).$, 5)).toBe('no sessions found')
+})
+
+test('T2b HOME unset says so', async () => {
+  expect(await recentUserMessages(fake(new Map(), new Map(), null).$, 5)).toBe('no sessions found (HOME is not set)')
+})
+
+test('T3 an answer over the cap ends in [truncated]', async () => {
+  const big = user('x'.repeat(70_000))
+  const dirs = new Map([[PROJECTS, [entry('p', 0, 1, 'dir')]], [`${PROJECTS}/p`, [entry('s.jsonl', big.length, 5)]]])
+
+  const text = await recentUserMessages(fake(dirs, new Map([[`${PROJECTS}/p/s.jsonl`, big]])).$, 5)
+
+  expect(text.length).toBeLessThanOrEqual(60_000 + '[truncated]'.length)
+  expect(text.endsWith('[truncated]')).toBe(true)
+})
+
+test('T4 a file larger than one chunk is read in ranges and every message comes back', async () => {
+  const body = [user('alpha'), user('bravo'), user('charlie')].join('\n')
+  const dirs = new Map([[PROJECTS, [entry('p', 0, 1, 'dir')]], [`${PROJECTS}/p`, [entry('s.jsonl', body.length, 5)]]])
+
+  const text = await recentUserMessages(fake(dirs, new Map([[`${PROJECTS}/p/s.jsonl`, body]])).$, 1, 25)
+
+  for (const word of ['alpha', 'bravo', 'charlie']) expect(text).toContain(word)
+})
+
+test('T5 declareTools registers recent_user_messages with its schema in the prompt', async () => {
+  const { $, registered } = fake(new Map(), new Map())
+
+  await declareTools($)
+
+  expect(registered.map(s => s.name)).toEqual(['recent_user_messages'])
+  expect(registered[0]?.isDeferred).toBe(false)
+  expect(JSON.stringify(registered[0]?.inputSchema)).toContain('count')
+})

@@ -41,3 +41,24 @@ export function parseGuards(text: string): Guards {
     problem: unknown.length ? `unknown guard: ${unknown.join(', ')}` : undefined,
   }
 }
+
+// The user's own typed messages from one session's .jsonl, oldest first, repeats dropped.
+// Tool results (array rows of tool_result blocks) and hook-injected context (separate
+// `attachment` rows) are other row shapes, so filtering by shape leaves only what was typed.
+export function extractUserMessages(jsonl: string): string[] {
+  const seen = new Set<string>()
+  for (const line of jsonl.split('\n')) {
+    let row: { type?: string; message?: { content?: unknown } } | null
+    try {
+      row = JSON.parse(line)
+    } catch {
+      continue // a blank line or one cut at a chunk edge
+    }
+    if (row?.type !== 'user') continue
+    const c = row.message?.content
+    const blocks = Array.isArray(c) ? (c as { type?: string; text?: string }[]) : undefined
+    const text = typeof c === 'string' ? c : blocks?.length && blocks.every(b => b?.type === 'text') ? blocks.map(b => b.text).join('\n') : ''
+    if (text.trim()) seen.add(text)
+  }
+  return [...seen]
+}

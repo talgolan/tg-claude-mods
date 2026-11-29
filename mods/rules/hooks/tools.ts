@@ -1,0 +1,54 @@
+import type { EngineInterface, On } from 'claude-code'
+import { extractUserMessages } from './user-files'
+
+const TOOL = 'mcp__rules__recent_user_messages'
+const CHUNK = 4 * 1024 * 1024 // $.fs.read rejects a range over 4 MiB
+const MAX_CHARS = 60_000
+
+// Awaited from the one session.start hook in register.ts so the model sees the tool on its first prompt.
+export async function declareTools($: EngineInterface): Promise<void> {
+  await $.tool.register({
+    name: 'recent_user_messages',
+    description: "The user's own typed messages from their newest Claude Code sessions, across every project, newest session first. Only call it after the user has said yes to scanning their past sessions.",
+    inputSchema: {
+      type: 'object',
+      properties: { count: { type: 'integer', minimum: 1, maximum: 50, description: 'How many of the newest sessions to read (default 5).' } },
+    },
+    isDeferred: false,
+  })
+}
+
+export async function recentUserMessages($: EngineInterface, count: number, chunk = CHUNK): Promise<string> {
+  const home = await $.env.get('HOME')
+  if (home === undefined) return 'no sessions found (HOME is not set)'
+  const root = `${home}/.claude/projects`
+  const sessions: { project: string; id: string; mtimeMs: number; size: number; path: string }[] = []
+  for (const dir of await $.fs.list(root).catch(() => [])) {
+    if (dir.kind !== 'dir') continue
+    for (const f of await $.fs.list(`${root}/${dir.name}`).catch(() => [])) {
+      if (f.kind === 'file' && f.name.endsWith('.jsonl')) {
+        sessions.push({ project: dir.name, id: f.name.slice(0, -'.jsonl'.length), mtimeMs: f.mtimeMs, size: f.size, path: `${root}/${dir.name}/${f.name}` })
+      }
+    }
+  }
+  sessions.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  let out = ''
+  for (const s of sessions.slice(0, count)) {
+    // A cut multibyte character becomes U+FFFD and a line it breaks fails to parse, so it is skipped.
+    let text = ''
+    for (let offset = 0; offset < s.size; offset += chunk) {
+      text += await $.fs.read(s.path, { offset, length: chunk }).catch(() => '')
+    }
+    out += `## ${s.project} / ${s.id} / ${new Date(s.mtimeMs).toISOString()}\n${extractUserMessages(text).join('\n\n')}\n\n`
+  }
+  if (out === '') return 'no sessions found'
+  return out.length > MAX_CHARS ? out.slice(0, MAX_CHARS) + '[truncated]' : out
+}
+
+export function serveTools(on: On): void {
+  on('tool.run', { tool: TOOL }, async ($, e) => {
+    const asked = Math.trunc(Number((e as unknown as { count?: unknown }).count))
+    const count = Number.isFinite(asked) && asked >= 1 ? Math.min(asked, 50) : 5
+    return { result: {}, text: await recentUserMessages($, count) }
+  }).catch(() => ({ deny: 'rules: the scan tool failed' }))
+}

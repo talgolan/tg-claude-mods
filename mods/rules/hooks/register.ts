@@ -1,6 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { hasRules, parseGuards, stripTags } from './user-files'
+import { declareTools, serveTools } from './tools'
 import type { Guards } from './user-files'
 
 // ponytail: fixed guess (about 10k tokens); tune from coverage.jsonl card lines.
@@ -150,6 +151,7 @@ async function markCard($: EngineInterface, loop: string, path: 'prompt' | 'spaw
 }
 
 export const register: Register = on => {
+  serveTools(on)
   // Hard blocks: judged before next(), independent of the card.
   on('tool.call', { tool: 'Bash' }, ($, e, next) => {
     const path = guards.browserPath
@@ -161,6 +163,7 @@ export const register: Register = on => {
     await loadCard($)
     await loadGuards($)
     await checkShippedVersion($).catch(() => {}) // a failed version note must not break start-up
+    await declareTools($).catch(err => $.ui.toast(`rules: could not register the scan tool: ${err instanceof Error ? err.message : String(err)}`))
     return r
   })
 
