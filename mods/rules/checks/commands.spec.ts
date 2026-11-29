@@ -1,0 +1,39 @@
+// Run with `bun test mods/rules/checks`. Not a *.test.ts, so `claude plugin test`
+// skips it: a test module there may import only code files and `claude-code`, and these tests
+// read markdown from disk.
+import { expect, test } from 'bun:test'
+import { readdirSync, readFileSync } from 'node:fs'
+import { checkCard, hasRules } from '../hooks/user-files'
+
+// The files these tests read are the plugin's own, next to the tests.
+const root = import.meta.dir + '/../'
+const read = (rel: string) => readFileSync(root + rel, 'utf8')
+const commands = () => readdirSync(root + 'commands').filter(f => f.endsWith('.md')).map(f => f.slice(0, -3))
+
+test('C1 help names every command that exists, and the files it points at', () => {
+  const help = read('commands/help.md')
+
+  expect(commands().sort()).toEqual(['audit', 'help', 'init', 'suggest'])
+  for (const name of commands()) expect(help).toContain(`/rules:${name}`)
+  expect(help).toContain('~/.claude/rules/card.md')
+  expect(help).toContain('guards.json')
+})
+
+test('C2 commands that can write ask first, show the whole card and back up', () => {
+  for (const name of ['init', 'suggest', 'audit']) {
+    const text = read(`commands/${name}.md`).toLowerCase()
+    expect(text).toContain('show the full card')
+    expect(text).toContain('backup')
+    expect(text).toContain('unclear')
+  }
+})
+
+test('C3 the shipped card is exactly the 12 generic rules, clean and within budget', () => {
+  const card = read('card.md')
+
+  expect(hasRules(card)).toBe(true)
+  expect(card.match(/^\d+\. /gm)?.length).toBe(12)
+  expect(card).not.toMatch(/ \[[^\]]*\]$/m)
+  expect(card.length).toBeLessThan(4000)
+  expect(checkCard(card, () => true)).toEqual([])
+})
