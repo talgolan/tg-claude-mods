@@ -14,7 +14,8 @@ user's preferences for working with LLMs. It looks for situations where the
 user repeatedly corrects the LLM to steer it, and turns those corrections
 into standing rules. Injecting a card is the delivery mechanism; finding the
 rules is the point. The commands below serve that loop: `/rules:init` and
-`/rules:suggest` find and write rules, `/rules:help` explains the loop.
+`/rules:suggest` find and write rules, `/rules:audit` checks them, and
+`/rules:help` explains the loop.
 
 This change makes the rule set the user's. The mod ships a neutral starting
 point, keeps the user's rules out of reach of updates, and helps them write
@@ -29,6 +30,10 @@ their own.
 - When the user file is missing, the mod starts an interview that builds it.
 - `/rules:init` runs that interview on demand. `/rules:suggest` proposes new
   rules from recent sessions. Both read the 5 most recent sessions by default.
+- `/rules:audit` checks the user's rules for accuracy, clarity, relevance,
+  conflicts and size, and proposes fixes.
+- No rule is added, edited or deleted without the user's approval of that
+  exact change.
 - `/rules:help` explains what the mod is for and how it works, in plain
   words, to someone who has never seen it.
 
@@ -121,9 +126,10 @@ The profile is not saved. It shapes this interview only; the card is what
 persists. (My call: saving a profile is a second file to keep current, and
 the card already records what the profile led to.)
 
-**Declining.** If the user declines, `/rules:init` writes the shipped default
-into the user file. That ends the first-run prompt, and the user can edit the
-file later.
+**Declining.** If the user declines the interview, the mod writes nothing to
+the card. It records the decline in `$.store` (a flag, not a rule), which ends
+the first-run offer in later sessions. The shipped default keeps applying,
+and `/rules:init` still works any time.
 
 **An existing file.** `/rules:init` on a user file that exists asks first and
 copies the old file to `card.md.bak-<YYYYmmdd-HHMMSS>` before writing, so a
@@ -167,6 +173,66 @@ wrote the candidate. So the user sees the exact wording of each rule before
 accepting it, and nothing is appended unseen. This part needs security review
 before release.
 
+## Approval
+
+**No rule is added, edited or deleted without the user's specific approval
+of that exact change.** This holds for every path that can touch
+`~/.claude/rules/card.md` and `guards.json`: `/rules:init`, `/rules:suggest`,
+`/rules:audit`, and anything later.
+
+- Each change is shown as its own proposal: the new text, or old text beside
+  new text, or the rule being removed, with the reason. The user answers yes
+  or no to that change. A blanket "yes to all" does not count; the model asks
+  again per change.
+- Before the file is written, the mod shows the resulting full card or a diff
+  against the file on disk, and the write follows a second yes.
+- The mod never changes the user's files on its own: not on install, not on
+  update, not at session start, not from a hook. Its only automatic action on
+  those files is reading them.
+- An existing file is copied to a timestamped backup before any write.
+- If the user's reply is unclear, that is a no.
+
+## Writing good rules
+
+The card is injected into every prompt and again after long tool output, so a
+wrong, vague or bloated rule costs on every message. Every rule the mod
+proposes, in `/rules:init`, `/rules:suggest` or an audit fix, meets this bar:
+
+- **Accurate.** It says what the user does want, backed by what they said or
+  corrected. A suggested rule carries its evidence (count and one example) so
+  the user can check it. The model does not generalise past that evidence.
+- **Clear.** One instruction per rule. No word a model could read two ways
+  ("sometimes", "clean", "good"). It names the thing: a tool, a file pattern,
+  a trigger.
+- **Concise.** The shortest wording that keeps the meaning. No justification
+  prose; a short source tag at the end is enough.
+- **Checkable.** You can tell from the transcript whether it was followed.
+- **Consistent.** It does not contradict or duplicate a rule already there.
+- **Within budget.** The whole card stays under roughly 1,000 tokens
+  (about 4,000 characters). The mod says so when a proposal would push it over.
+
+## /rules:audit
+
+`/rules:audit` reads the user's card and reports problems against the bar
+above, as a list of findings, each with the rule number, what is wrong, and a
+proposed fix. It changes nothing itself; any fix goes through Approval.
+
+Checks:
+- **Accuracy.** Rules that state something false, or cite a tool, file,
+  command or path that does not exist on this machine (the mod can check
+  paths and commands it finds in a rule).
+- **Clarity.** Ambiguous wording, more than one instruction in a rule,
+  undefined terms.
+- **Relevance.** A rule about a tool or workflow the user's profile or recent
+  work never touches.
+- **Conflicts and duplicates.** Two rules that disagree or say the same thing.
+- **Size.** The card against the token budget, and the longest rules.
+- **Structure.** Numbering gaps, a malformed tag, a missing header line.
+
+With a yes, it also reads the newest N sessions (default 5, any project,
+same consent text as `/rules:suggest`) to see which rules the user's work
+actually violates or never triggers. Without a yes it reads the card only.
+
 ## /rules:help
 
 A command that prints a fixed explanation and does nothing else: no file
@@ -185,14 +251,20 @@ reads, no model call, no writes. It says, in this order:
    past corrections are lasting preferences. Then it asks whether to scan
    past sessions, and only then builds your file. Your answers are not
    stored; the rules are.
-4. **Commands.** `/rules:init` (interview, builds your file), `/rules:suggest
+4. **Your approval.** Nothing is added, changed or removed in your rules
+   without you saying yes to that exact change. Updates never touch your file.
+   Every rule the mod suggests is held to the same bar: accurate, clear,
+   short, checkable, consistent with the rest, and the whole card under about
+   1,000 tokens.
+5. **Commands.** `/rules:init` (interview, builds your file), `/rules:suggest
    [N]` (proposes rules from your N newest sessions, default 5),
+   `/rules:audit` (checks your rules for accuracy, clarity and size),
    `/rules:help` (this text).
-5. **What leaves your machine.** Only after you say yes, your own messages
+6. **What leaves your machine.** Only after you say yes, your own messages
    from the scanned sessions, whichever project they are in, go to the model
    you are using. You approve the
    exact wording of every rule before it is saved.
-6. **Where things are.** The user file path, `guards.json`, the shipped default
+7. **Where things are.** The user file path, `guards.json`, the shipped default
    as a fallback, and the log folder.
 
 The text lives in one file in the plugin so the doc and the command cannot
@@ -253,6 +325,16 @@ None open. Scan scope is decided: all projects (see /rules:suggest).
 Existing tests cover the card and the two blocks; they stay. New tests: user
 file present wins over shipped; user file missing falls back and flags first
 run; a plugin update (shipped card replaced) leaves the user file byte-equal;
-scan reads only user messages and honours N. Guards: none enabled with no `guards.json`; `no-fable` denies the alias; `browser-chromium` without `browserPath` stays off and toasts once; deny text carries no rule numbers. The scan prompt and the
-interview need a human check through a `scripts/manual-test-rules-init.zsh`
-log, since the model's behaviour cannot be unit-tested.
+scan reads only user messages and honours N, and skips hook-injected text.
+Guards: none enabled with no `guards.json`; `no-fable` denies the alias;
+`browser-chromium` without `browserPath` stays off and toasts once; deny text
+carries no rule numbers. Approval: no code path writes `card.md` or
+`guards.json` except through a command the user ran; session start, plugin
+update and a declined interview leave both files byte-equal. The audit's
+mechanical checks (numbering gaps, budget, a cited path that does not exist)
+are code and get unit tests with a deliberately bad card that must fail them.
+
+The scan prompt, the interview, the quality of proposed rules and the
+audit's judgement need a human check through a
+`scripts/manual-test-rules-init.zsh` log, since the model's behaviour cannot
+be unit-tested.
