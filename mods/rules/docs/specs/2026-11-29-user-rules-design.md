@@ -83,6 +83,12 @@ added later if users ask for it.
   numbered rules, optional trailing `[source]` tags.
 - If neither file reads, behaviour is as today: toast plus status line, no
   rules injected.
+- A user on the shipped fallback is told when the defaults change. The mod
+  keeps the last shipped-card version it showed in `$.store`; when the
+  plugin version differs and no user file exists, it toasts once: "Default
+  rules changed in <version>. Run /rules:init to make your own set." It
+  changes nothing. A user with their own file is never told, since an update
+  cannot affect them.
 - `coverage.jsonl` moves from the plugin root to `~/.claude/rules/` so an
   update no longer erases it.
 
