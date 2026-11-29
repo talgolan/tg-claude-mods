@@ -1,6 +1,6 @@
 # Rules mod: user-owned rules, interview and suggestions
 
-Date: 2026-11-29. Status: draft, not yet approved.
+Date: 2026-11-29. Status: open questions decided 2026-11-29, awaiting approval.
 
 ## Intent
 
@@ -38,8 +38,8 @@ their own.
   file is theirs; a new shipped default is not pushed into it.
 - No automatic writes to the user file without the user saying yes to the
   content.
-- No hard blocks in the default install (see Open questions for the author's
-  own).
+- No hard blocks in the default install. Blocks are opt-in per user through
+  `guards.json` (see Hard blocks).
 
 ## Anti-goals
 
@@ -116,8 +116,8 @@ copies the old file to `card.md.bak-<YYYYmmdd-HHMMSS>` before writing, so a
 second run does not overwrite the first backup.
 
 **Past sessions.** Near the start the interview asks: "Scan your 5 most recent
-sessions for rules you keep correcting? Their text goes to the model you are
-using now." A no skips the scan. A yes runs the same pass as `/rules:suggest`
+sessions, from any project, for rules you keep correcting? Your messages in
+them go to the model you are using now." A no skips the scan. A yes runs the same pass as `/rules:suggest`
 and feeds its candidates into the interview.
 
 ## /rules:suggest
@@ -129,8 +129,11 @@ accepts or rejects each. Accepted rules are appended to the user file as the
 next numbers. Nothing is written without the yes.
 
 **How the scan works.**
-- Session files are listed from `~/.claude/projects/` with `$.fs.list` and
-  ordered by modification time.
+- Scope is every project (author's decision, 2026-11-29): session files are
+  listed from every folder under `~/.claude/projects/` with `$.fs.list` and
+  ordered by modification time, newest N overall. There is no current-project
+  mode. Because that reads work from every project the user has, including
+  other clients' and employers', the consent line names it (see Privacy).
 - The mod reads user messages only, in chunks (a read is capped at 4 MiB). It
   drops tool-result rows, which hold most of the bytes and most of the
   secrets. It also strips text that hooks inject into user rows (this very
@@ -165,10 +168,11 @@ reads, no model call, no writes. It says, in this order:
    [N]` (proposes rules from your N newest sessions, default 5),
    `/rules:help` (this text).
 4. **What leaves your machine.** Only after you say yes, your own messages
-   from the scanned sessions go to the model you are using. You approve the
+   from the scanned sessions, whichever project they are in, go to the model
+   you are using. You approve the
    exact wording of every rule before it is saved.
-5. **Where things are.** The user file path, the shipped default as a
-   fallback, and the log folder.
+5. **Where things are.** The user file path, `guards.json`, the shipped default
+   as a fallback, and the log folder.
 
 The text lives in one file in the plugin so the doc and the command cannot
 drift apart. If the help text names a command or path, a test checks the
@@ -192,23 +196,28 @@ own sessions see no change.
 
 Today `register.ts` blocks two things by hand: browser automation outside
 gsd-browser with one Chromium path, and the `fable` model alias. Both are
-personal. The default install ships no hard blocks. The deny messages cite
-rule numbers ("rules 12", "rules 14"), which stop meaning anything once the
-card is the user's. The two blocks are the open question below.
+personal. The default install ships with both off.
+
+**Decided (author, 2026-11-29): a settings file enables named guards.**
+`~/.claude/rules/guards.json` holds `{ "enable": [...], "browserPath": "..." }`.
+Two guard names exist: `no-fable` (denies the `fable` model alias) and
+`browser-chromium` (denies browser tools other than gsd-browser with
+`--browser-path` set to `browserPath`). `browser-chromium` without a
+`browserPath` stays inactive and the mod toasts why, once. The hardcoded
+Chromium path leaves `register.ts`. Deny messages stop citing rule numbers
+("rules 12", "rules 14") and state the restriction itself, since the numbers
+mean nothing once the card is the user's. A missing or unreadable
+`guards.json` means no guards, and the mod logs which. The file is read on
+`session.start` with the card. Before release, the author's own
+`guards.json` is created with both guards on, so the author's install keeps
+today's behaviour.
+
+`/rules:init` may offer to write `guards.json`, asking only when the user
+mentions a model or browser restriction in the interview.
 
 ## Open questions
 
-1. **The author's two blocks.** If the default ships no blocks, the author's
-   own install loses them. Options: (a) a small settings file beside the user
-   card enables named guards (`browser-chromium`, `no-fable`) and the deny
-   text stops citing rule numbers; (b) the guards move to a separate plugin
-   the author installs; (c) keep them in this mod, off unless the user file
-   enables them. Not decided.
-2. **Scan scope.** "Most recent 5 sessions" across every project, or the
-   current project only. An all-projects scan reads other clients' and
-   employers' work and sends it to a model. A current-project scan reads
-   less but misses habits that show across projects. Draft assumption:
-   current project only, with `/rules:suggest --all` as an explicit choice.
+None open. Scan scope is decided: all projects (see /rules:suggest).
 
 ## Left to the builder
 
@@ -223,6 +232,6 @@ card is the user's. The two blocks are the open question below.
 Existing tests cover the card and the two blocks; they stay. New tests: user
 file present wins over shipped; user file missing falls back and flags first
 run; a plugin update (shipped card replaced) leaves the user file byte-equal;
-scan reads only user messages and honours N. The scan prompt and the
+scan reads only user messages and honours N. Guards: none enabled with no `guards.json`; `no-fable` denies the alias; `browser-chromium` without `browserPath` stays off and toasts once; deny text carries no rule numbers. The scan prompt and the
 interview need a human check through a `scripts/manual-test-rules-init.zsh`
 log, since the model's behaviour cannot be unit-tested.
