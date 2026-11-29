@@ -64,3 +64,28 @@ Settles the two unverified items in the spec. If either fails, stop and report: 
 - [ ] **Step 7: Commit** (`rules: probe results, fs outside plugin root and markdown commands`).
 
 ---
+
+### Task 2: Resolve the user's card
+
+**Files:**
+- Modify: `mods/rules/hooks/register.ts` (`loadCard`, line 61 onward), `mods/rules/tests/rules.test.ts` (`disk` and `engine` helpers, new tests)
+- Create: `mods/rules/hooks/user-files.ts`, `mods/rules/tests/user-files.test.ts`
+
+**Interfaces:**
+- Produces in `user-files.ts`: `hasRules(text: string): boolean` (true when some line starts with `<digits>.`).
+- Produces in `register.ts`: `resolveCard($: EngineInterface): Promise<{ text: string | undefined; source: 'user' | 'shipped' | 'none'; home: string | undefined }>`, and an exported module flag `firstRun: boolean` (true unless `source === 'user'`) that Task 4 reads.
+
+- [ ] **Step 1: Make the test helpers path-aware.** `disk(on, files)` matches an exact `e.path` key first and falls back to the basename, so existing tests keep working while new ones can hold a user card and a shipped card both named `card.md`. `engine(on, home = '/home/u')` also hooks `env.get` to return `{ value: home }` (pass `undefined` for the unset case).
+- [ ] **Step 2: Write the failing tests** in `tests/rules.test.ts`, each as `test('U20 …', async ($, on) => …)` in the file's style:
+  - `U20 user card wins`: files hold `/home/u/.claude/rules/card.md` = `'RULES\n1. Mine.\n'` and shipped `card.md` = `CARD_MD`; after `session.start` and `prompt.submit` the context holds `'RULES\n1. Mine.'` and never `CARD`.
+  - `U21 missing user card falls back`: only the shipped file; context holds `CARD`.
+  - `U22 HOME unset`: `env.get` gives `undefined`; shipped card injected; exactly one toast containing `HOME`.
+  - `U23 empty user card`: user file is `'RULES\n'`; nothing injected; status contains `no rules`; the shipped card is not used.
+  - `U24 nothing writes the card`: after `session.start` the recorded `fs.write` paths contain neither `/card.md` nor `guards.json`.
+- [ ] **Step 3: Run:** `claude plugin test mods/rules`. Expected: U20-U24 FAIL, existing tests PASS.
+- [ ] **Step 4: Write `hasRules` in `user-files.ts`** and its test in `user-files.test.ts` (`'RULES\n'` false, `'RULES\n1. A.\n'` true, `'1.5 is not a rule'` false).
+- [ ] **Step 5: Implement `resolveCard`** per the signature: `$.env.get("HOME")`, read `${home}/.claude/rules/card.md`; on read failure or undefined home use `${$.plugin.root}/card.md`. Run `stripTags`. A user file with `!hasRules` gives `source: 'none'`. `loadCard` calls it, sets `card`, `firstRun`, and the existing toast or status for the failure cases.
+- [ ] **Step 6: Run:** `claude plugin test mods/rules`. Expected: all PASS.
+- [ ] **Step 7: Commit** (`rules: read the user's card first, shipped card as fallback`).
+
+---
