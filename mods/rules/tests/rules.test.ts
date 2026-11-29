@@ -8,18 +8,25 @@ const CARD_MD = 'RULES\n1. Ask. [CLAUDE.md]\n'
 const CARD = 'RULES\n1. Ask.'
 
 // An in-memory disk under `$.fs`: a path missing from the map rejects, as a missing file does.
-function disk(on: On, files: Map<string, string>) {
+// A key with a slash matches the exact path. A bare key matches by basename, but never for a
+// path under the test's home, so a user card and a shipped card can both be named card.md.
+const HOME = '/home/u'
+const USER_CARD = `${HOME}/.claude/rules/card.md`
+function disk(on: On, files: Map<string, string>, writes: string[] = []) {
   on('fs.read', (_, e) => {
-    const text = files.get(e.path.replace(/.*\//, ''))
+    const text = files.get(e.path) ?? (e.path.startsWith(`${HOME}/`) ? undefined : files.get(e.path.replace(/.*\//, '')))
     return text === undefined ? { deny: `ENOENT: ${e.path}` } : { value: text }
   })
   on('fs.write', (_, e) => {
-    files.set(e.path.replace(/.*\//, ''), e.text)
+    writes.push(e.path)
+    files.set(e.path.startsWith(`${HOME}/`) ? e.path : e.path.replace(/.*\//, ''), e.text)
     return { value: undefined }
   })
 }
 
-function engine(on: On) {
+// `home` null stands for HOME unset.
+function engine(on: On, home: string | null = HOME) {
+  on('env.get', () => ({ value: home ?? undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
 }
@@ -84,6 +91,62 @@ test('U17 missing card is loud', async ($, on) => {
   expect(toasts.length).toBe(1)
   expect(toasts[0]).toContain('card.md')
   expect(status).toEqual(['rules: card.md missing, no rules injected'])
+})
+
+test('U20 user card wins over the shipped card', async ($, on) => {
+  disk(on, new Map([[USER_CARD, 'RULES\n1. Mine.\n'], ['card.md', CARD_MD]]))
+  engine(on)
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context).toEqual(['RULES\n1. Mine.'])
+})
+
+test('U21 missing user card falls back to the shipped card', async ($, on) => {
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on)
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context).toEqual([CARD])
+})
+
+test('U22 HOME unset: shipped card, one toast naming HOME', async ($, on) => {
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on, null)
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context).toEqual([CARD])
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toContain('HOME')
+})
+
+test('U23 a user card with no rules injects nothing and says so', async ($, on) => {
+  disk(on, new Map([[USER_CARD, 'RULES\n'], ['card.md', CARD_MD]]))
+  engine(on)
+  const status: (string | undefined)[] = []
+  on('ui.status', (_, e) => { status.push(e.text); return { value: undefined } })
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context ?? []).toEqual([])
+  expect(status.some(s => s?.includes('has no rules'))).toBe(true)
+})
+
+test('U24 session start never writes the card or guards file', async ($, on) => {
+  const writes: string[] = []
+  disk(on, new Map([[USER_CARD, 'RULES\n1. Mine.\n'], ['card.md', CARD_MD]]), writes)
+  engine(on)
+  await $.session.start(START)
+
+  expect(writes.filter(p => /card\.md$|guards\.json$/.test(p))).toEqual([])
 })
 
 // Engine stand-ins for tool calls and spawns. `size` is the next result's text length.

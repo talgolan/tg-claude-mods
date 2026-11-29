@@ -1,5 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
+import { hasRules, stripTags } from './user-files'
 
 // ponytail: fixed guess (about 10k tokens); tune from coverage.jsonl card lines.
 const CARD_CHARS = 40_000
@@ -10,14 +11,7 @@ const seen = atom({ plugin: 'rules', key: 'seen' } as const, {})
 // Module variable on purpose: session.start re-reads card.md on every reload.
 let card: string | undefined
 
-export function stripTags(text: string): string {
-  return text
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map(line => line.replace(/ \[[^[\]]*\]\s*$/, ''))
-    .join('\n')
-    .trimEnd()
-}
+export { stripTags }
 
 const BROWSER_TOOLS = new Set(['gsd-browser', 'playwright', 'puppeteer', 'chrome-devtools'])
 const BROWSER_DENY = 'rules 12: browser automation runs only through gsd-browser with --browser-path /Applications/Chromium.app/Contents/MacOS/Chromium on every call; never Google Chrome, playwright, puppeteer or chrome-devtools.'
@@ -58,13 +52,31 @@ function loopOf(e: { agentId?: string }): string {
   return e.agentId ?? 'main'
 }
 
-async function loadCard($: EngineInterface): Promise<void> {
-  try {
-    card = stripTags(await $.fs.read(`${$.plugin.root}/card.md`)) || undefined
-  } catch {
-    card = undefined
+// True while the user has no card of their own; the first-run offer reads it.
+export let firstRun = false
+
+// The user's card wins; the shipped card is the fallback. A user card with no rules
+// injects nothing (`reason: 'no-rules'`), it never falls back silently.
+export async function resolveCard($: EngineInterface): Promise<{ text: string | undefined; source: 'user' | 'shipped' | 'none'; home: string | undefined; reason?: 'no-rules' }> {
+  const home = await $.env.get('HOME')
+  if (home !== undefined) {
+    const user = await $.fs.read(`${home}/.claude/rules/card.md`).then(stripTags, () => undefined)
+    if (user !== undefined) {
+      return hasRules(user) ? { text: user, source: 'user', home } : { text: undefined, source: 'none', home, reason: 'no-rules' }
+    }
   }
-  if (card === undefined) {
+  const shipped = await $.fs.read(`${$.plugin.root}/card.md`).then(stripTags, () => undefined)
+  return shipped ? { text: shipped, source: 'shipped', home } : { text: undefined, source: 'none', home }
+}
+
+async function loadCard($: EngineInterface): Promise<void> {
+  const r = await resolveCard($)
+  card = r.text
+  firstRun = r.source !== 'user'
+  if (r.home === undefined) $.ui.toast('rules: HOME is not set, using the shipped rules')
+  if (r.reason === 'no-rules') {
+    $.ui.status('rules: your card.md has no rules, none injected')
+  } else if (card === undefined) {
     $.ui.toast(`rules: could not read ${$.plugin.root}/card.md, no rules injected`)
     $.ui.status('rules: card.md missing, no rules injected')
   } else {
