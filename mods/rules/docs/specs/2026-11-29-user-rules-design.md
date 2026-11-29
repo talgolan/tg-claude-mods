@@ -61,7 +61,9 @@ added later if users ask for it.
 
 - On `session.start` the mod resolves the home directory with
   `$.env.get("HOME")` and reads `${HOME}/.claude/rules/card.md`. Missing file:
-  read `${$.plugin.root}/card.md` and mark the session "first run".
+  read `${$.plugin.root}/card.md` and mark the session "first run". If
+  `HOME` comes back `undefined`, treat the user file as missing and toast
+  once.
 - Tag stripping (`stripTags`) applies to both, unchanged.
 - The user file is plain text in the same format as today: a header line, then
   numbered rules, optional trailing `[source]` tags.
@@ -77,12 +79,16 @@ added later if users ask for it.
   access is refused, this design needs rework before any code.
 - Whether a plugin that ships hooks can also ship skills and commands
   (`/rules:init`, `/rules:suggest`) in the same folder.
+- Whether `$.fs.list` entries carry a modification time. If not, the scan
+  calls `$.fs.stat` on each session file to order them.
 
 ## First run and /rules:init
 
 **First run.** When the user file is missing, the mod injects the shipped
 card as today and adds one line to the first prompt's context telling the
-model to offer the interview. A toast points at `/rules:init`. The mod cannot
+model to offer the interview. A toast points at `/rules:init`. Both happen
+once per session (a flag in `$.state`), so a user who ignores the offer is
+not asked again on every prompt. The mod cannot
 hold a conversation itself, so the interview is the model following written
 instructions.
 
@@ -97,7 +103,8 @@ into the user file. That ends the first-run prompt, and the user can edit the
 file later.
 
 **An existing file.** `/rules:init` on a user file that exists asks first and
-copies the old file to `card.md.bak` before writing.
+copies the old file to `card.md.bak-<YYYYmmdd-HHMMSS>` before writing, so a
+second run does not overwrite the first backup.
 
 **Past sessions.** Near the start the interview asks: "Scan your 5 most recent
 sessions for rules you keep correcting? Their text goes to the model you are
@@ -115,8 +122,11 @@ next numbers. Nothing is written without the yes.
 **How the scan works.**
 - Session files are listed from `~/.claude/projects/` with `$.fs.list` and
   ordered by modification time.
-- The mod reads user messages only, in chunks (a read is capped at 4 MiB), and
-  drops tool results, which hold most of the bytes and most of the secrets.
+- The mod reads user messages only, in chunks (a read is capped at 4 MiB). It
+  drops tool-result rows, which hold most of the bytes and most of the
+  secrets. It also strips text that hooks inject into user rows (this very
+  card rides on every prompt) and de-duplicates identical blocks, so the scan
+  sees what the user typed and not what the harness added.
 - A cheap model (`$.model.complete`) reads batches and returns recurring
   corrections with a count and one example each. The count and example show
   the user why a rule was proposed.
@@ -125,7 +135,10 @@ next numbers. Nothing is written without the yes.
 
 **Privacy.** Transcripts can hold secrets and internal names. The scan sends
 only the user's own messages, only after a yes, and says so before it starts.
-This part needs security review before release.
+Accepted rules become text injected into every future prompt, and a model
+wrote the candidate. So the user sees the exact wording of each rule before
+accepting it, and nothing is appended unseen. This part needs security review
+before release.
 
 ## Shipped default card
 
@@ -158,8 +171,10 @@ card is the user's. The two blocks are the open question below.
    the author installs; (c) keep them in this mod, off unless the user file
    enables them. Not decided.
 2. **Scan scope.** "Most recent 5 sessions" across every project, or the
-   current project only. Draft assumption: every project, newest by
-   modification time, because the rules file is global.
+   current project only. An all-projects scan reads other clients' and
+   employers' work and sends it to a model. A current-project scan reads
+   less but misses habits that show across projects. Draft assumption:
+   current project only, with `/rules:suggest --all` as an explicit choice.
 
 ## Left to the builder
 
