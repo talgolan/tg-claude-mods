@@ -12,7 +12,7 @@ RULES (every message)
 11. Capturing CLI output: NO_COLOR=1, never post-filter ANSI. [CLAUDE.md]
 12. Browser automation is enabled using DevTools remote debugging through gsd-browser, with --browser-path /Applications/Chromium.app/Contents/MacOS/Chromium on every call; never Google Chrome. [#621]
 13. Human testing: hand over a script, scripts/manual-test-<topic>.zsh (#!/bin/zsh, set -eu), never commands to copy/paste. It logs every step, output, exit code and y/n answer to logs/manual-test-<topic>-<YYYYmmdd-HHMMSS>.log (logs/ in .gitignore; add it if missing), ending PASS or FAIL even on error (trap EXIT). Human only says done; read the log yourself, never ask them to paste output. UI checks: script opens the URL and asks y/n. [user 2026-10-27]
-14. Subagent orchestration: delegate to a claude-opus-5-5 agent, which picks each subagent model. Latest models only; never the fable alias. Always report a chosen model's complete name (e.g. claude-sonnet-5-5). [#515, #518, user 2026-10-31]
+14. Subagent orchestration: delegate to a claude-opus-5-5 agent, which picks each subagent model. Latest models only; never the fable alias. Always report a chosen model's complete name (e.g. claude-sonnet-5-5). Whoever hands work to an orchestrator or subagent owns watching it: monitor until done, confirm it is alive and progressing, and act on a hang, stall or silent stop (restart, take over or report). [#515, #518, #1099, user 2026-10-31, 2026-11-24]
 15. Preferred stack: bun, SvelteKit 3, TS 6.0.3, shadcn-svelte; rg fd sd jq bat. [#675, #677]
 16. Prose: no AI-slop phrases, 2-3 em dashes max. [CLAUDE.md]
 17. Memory files: <type>-<slug>.md. Write engrim records for decisions. [CLAUDE.md]
@@ -20,4 +20,3 @@ RULES (every message)
 19. Git: commit or push only when asked (rule 18 excepted). On the default branch, branch before the first commit; one topic per branch. "Merge it" authorizes the whole sequence (push the branch, open the PR, merge, delete the branch); anything less, ask. [system, user 2026-11-14]
 20. PR: scan the diff for secrets and internal names before any push. Open with gh pr create (What / Checked body), merge with gh pr merge --merge --delete-branch, then git pull --ff-only and confirm no stray branches. [user 2026-11-14]
 21. Done: run build, tests, linter and paste real output before claiming it. Close with what changed, verified, assumed, unsure. [CLAUDE.md]
-22. Delegation: whoever hands work to an orchestrator, subagent or other process owns watching it. Monitor it until done, confirm it is alive and progressing, and act on a hang, stall or silent stop (restart, take over or report) instead of waiting. [#1099, user 2026-11-24]
