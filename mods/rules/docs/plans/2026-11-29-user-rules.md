@@ -164,3 +164,30 @@ Settles the two unverified items in the spec. If either fails, stop and report: 
 - [ ] **Step 7: Commit** (`rules: tool that reads the user's recent messages across projects`).
 
 ---
+
+### Task 6: Tool `check_card` (the audit's mechanical checks)
+
+Only what code can decide goes here. Clarity, relevance, conflicts and accuracy stay with the model in `commands/audit.md` (Task 7).
+
+**Files:**
+- Modify: `mods/rules/hooks/user-files.ts`, `mods/rules/hooks/tools.ts`, `mods/rules/tests/user-files.test.ts`, `mods/rules/tests/tools.test.ts`
+
+**Interfaces:**
+- Consumes: `hasRules` (Task 2), `stripTags` from `register.ts`, the tool registration pattern from Task 5.
+- Produces in `user-files.ts`: `type Finding = { rule?: number; kind: 'numbering' | 'duplicate' | 'size' | 'structure' | 'missing-path'; message: string }` and `checkCard(text: string, exists: (path: string) => boolean): Finding[]`. `text` is the raw card (tags still on); `exists` is already home-expanded by the caller.
+- Produces in `tools.ts`: tool `check_card` (no input). It reads the user card; with none it answers `no user card; nothing to check`. Otherwise it answers one line per finding, `rule <n>: <kind>: <message>` (no rule number for card-wide findings), or `no mechanical problems`. Paths in rules are checked with `$.fs.exists` and passed through `exists` synchronously by pre-resolving them before calling `checkCard`.
+
+Check definitions, all on the raw text:
+- `structure`: the first line is a header (does not start with a digit); a rule line containing ` [` but not ending in `]` is a malformed tag.
+- `numbering`: rule numbers are not exactly 1..n in order (report each gap and each repeat).
+- `duplicate`: two rules whose text, lowercased with runs of spaces collapsed and tags removed, is identical.
+- `size`: the tag-stripped card is over 4,000 characters; the message gives the count and names the three longest rules by number.
+- `missing-path`: a word in a rule that starts with `/` or `~/`, is at least 4 characters, and is not part of a URL (`://` before it), for which `exists` is false.
+
+- [ ] **Step 1: Write failing tests.** A good card (header, rules 1-3, a real-looking path that `exists` says is present) gives `[]`. A deliberately bad card must produce exactly these findings, derived by hand from the card text: rules numbered `1, 2, 4` (one `numbering` finding naming 3), rules 2 and 4 identical (one `duplicate`), a line `3. Run /nope/x.sh [src` (one `missing-path` for `/nope/x.sh`, one `structure` for the open tag), and padding to 4,200 characters (one `size`). Each finding kind has its own single-purpose test as well, so a failing check names itself.
+- [ ] **Step 2: Run** `claude plugin test mods/rules`. Expected: FAIL.
+- [ ] **Step 3: Implement `checkCard`** to the definitions above, then the `check_card` tool.
+- [ ] **Step 4: Run** `claude plugin test mods/rules`. Expected: all PASS.
+- [ ] **Step 5: Commit** (`rules: tool for the audit's mechanical checks`).
+
+---
