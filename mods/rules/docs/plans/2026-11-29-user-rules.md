@@ -232,3 +232,20 @@ RULES (every message)
 - [ ] **Step 9: Commit** (`rules: init, suggest, audit and help commands; shipped card is the 12 generic rules`).
 
 ---
+
+### Task 8: Migrate the author, human check, docs, release
+
+**Files:**
+- Modify: `mods/rules/.claude-plugin/plugin.json` (version `0.3.0`), `docs/building-mods.md`
+- Create: `mods/rules/scripts/manual-test-rules-init.zsh`
+
+**Order matters:** Step 1 happens before any `/plugin update` to this version. The shipped card shrinks to 12 rules in Task 7, so without the author's own file the author's live rules would drop from 21 to 12.
+
+- [ ] **Step 1: Ask the author for a yes, then create their own files.** These write outside the repo, so ask first and say what they are. `card.md` is the pre-change card from `main` (`git show main:mods/rules/card.md > ~/.claude/rules/card.md`, creating the folder with `mkdir -p`); `guards.json` is `{ "enable": ["no-fable", "browser-chromium"], "browserPath": "/Applications/Chromium.app/Contents/MacOS/Chromium" }`. Read both back and confirm the card is byte-equal to `main`'s.
+- [ ] **Step 2: Bump `plugin.json` to `0.3.0`.**
+- [ ] **Step 3: Write `scripts/manual-test-rules-init.zsh`** per card rule 13. It first asks for a yes to move `~/.claude/rules` to `~/.claude/rules.testbak` (so the run is a fresh-user run) and restores it in the EXIT trap whatever happens. It starts `claude --plugin-dir "$PWD/mods/rules"`, then asks y/n, logging each answer: (1) the offer line appeared once, and not on a second prompt; (2) `/rules:help` printed the seven items and `/rules:init` was in them; (3) `/rules:init` asked the work question first and the scan consent line second; (4) after answering n to the scan and no to the final write, `~/.claude/rules/card.md` does not exist (the script checks this itself and logs it); (5) a second `/rules:init` run, accepting, created the file and the backup rule held on a third run; (6) `/rules:suggest 2` showed the consent line naming "any project"; (7) after the person edits one rule in the file to cite `/nope/x.sh`, `/rules:audit` flagged it; (8) at no point was a rule changed without a per-change yes.
+- [ ] **Step 4: Hand the script to the author;** read the log yourself. Any n or FAIL: stop and report.
+- [ ] **Step 5: Add measured notes to `docs/building-mods.md`** (marked *measured* or *types*): a mod registers tools with `$.tool.register` and commands as markdown files under `commands/` (named `/<plugin>:<file>`, per Task 1's result); `$.fs` reads and writes outside the plugin root (Task 1); `FsEntry` carries `mtimeMs`; the transcript row shapes from Task 5; `claude plugin test <dir>` and `claude plugin validate <dir>` as the check commands.
+- [ ] **Step 6: Final verification,** pasting real output: `claude plugin test mods/rules`, `claude plugin validate mods/rules`, `git status -sb`, and the diff scanned for secrets and internal names (card rule 11 equivalent, rule 20).
+- [ ] **Step 7: Flag for human security review** in the closing report: the scan sends the user's own messages from every project to the model after a yes; the model writes into a file that is injected on every prompt; the mod reads `~/.claude/projects`. Say what was assumed and what could not be run.
+- [ ] **Step 8: Commit,** then wait. Push, PR and the `rules-v0.3.0` tag only on the author's "merge it".
