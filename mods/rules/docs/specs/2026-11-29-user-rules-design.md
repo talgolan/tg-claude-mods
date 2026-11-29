@@ -126,3 +126,54 @@ next numbers. Nothing is written without the yes.
 **Privacy.** Transcripts can hold secrets and internal names. The scan sends
 only the user's own messages, only after a yes, and says so before it starts.
 This part needs security review before release.
+
+## Shipped default card
+
+`card.md` in the plugin becomes 12 generic rules: ask on ambiguity, verify
+APIs and dependencies, simplest change, grep when widening a range,
+reproduce a bug first, tests must be able to fail, flag security work,
+monitor delegated work, write long docs piece by piece, commit and push only
+when asked, scan for secrets before a push, verify before claiming done.
+The author's personal rules (stack, shell, browser, prose, memory naming,
+version display, manual-test scripts, logging library) leave the shipped
+card and stay only in the author's own `~/.claude/rules/card.md`.
+
+The author's current card is copied there before release, so the author's
+own sessions see no change.
+
+## Hard blocks
+
+Today `register.ts` blocks two things by hand: browser automation outside
+gsd-browser with one Chromium path, and the `fable` model alias. Both are
+personal. The default install ships no hard blocks. The deny messages cite
+rule numbers ("rules 12", "rules 14"), which stop meaning anything once the
+card is the user's. The two blocks are the open question below.
+
+## Open questions
+
+1. **The author's two blocks.** If the default ships no blocks, the author's
+   own install loses them. Options: (a) a small settings file beside the user
+   card enables named guards (`browser-chromium`, `no-fable`) and the deny
+   text stops citing rule numbers; (b) the guards move to a separate plugin
+   the author installs; (c) keep them in this mod, off unless the user file
+   enables them. Not decided.
+2. **Scan scope.** "Most recent 5 sessions" across every project, or the
+   current project only. Draft assumption: every project, newest by
+   modification time, because the rules file is global.
+
+## Left to the builder
+
+- Wording of the interview and scan prompts.
+- How the first-run line reaches the first prompt (the `context` array on
+  `prompt.submit`, as the card already uses).
+- Candidate de-duplication in `/rules:suggest` against rules already on the
+  card.
+
+## Testing
+
+Existing tests cover the card and the two blocks; they stay. New tests: user
+file present wins over shipped; user file missing falls back and flags first
+run; a plugin update (shipped card replaced) leaves the user file byte-equal;
+scan reads only user messages and honours N. The scan prompt and the
+interview need a human check through a `scripts/manual-test-rules-init.zsh`
+log, since the model's behaviour cannot be unit-tested.
