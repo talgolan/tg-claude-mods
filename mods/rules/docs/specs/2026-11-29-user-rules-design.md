@@ -9,6 +9,13 @@ and blocks two things by hand. Both the card and the blocks are the author's
 opinions. Someone else installing the mod gets rules they did not choose, and
 if they edit them, a plugin update replaces the edit.
 
+What the mod is for, in the author's words: it identifies and codifies the
+user's preferences for working with LLMs. It looks for situations where the
+user repeatedly corrects the LLM to steer it, and turns those corrections
+into standing rules. Injecting a card is the delivery mechanism; finding the
+rules is the point. The commands below serve that loop: `/rules:init` and
+`/rules:suggest` find and write rules, `/rules:help` explains the loop.
+
 This change makes the rule set the user's. The mod ships a neutral starting
 point, keeps the user's rules out of reach of updates, and helps them write
 their own.
@@ -22,6 +29,8 @@ their own.
 - When the user file is missing, the mod starts an interview that builds it.
 - `/rules:init` runs that interview on demand. `/rules:suggest` proposes new
   rules from recent sessions. Both read the 5 most recent sessions by default.
+- `/rules:help` explains what the mod is for and how it works, in plain
+  words, to someone who has never seen it.
 
 ## Non-goals
 
@@ -139,6 +148,31 @@ Accepted rules become text injected into every future prompt, and a model
 wrote the candidate. So the user sees the exact wording of each rule before
 accepting it, and nothing is appended unseen. This part needs security review
 before release.
+
+## /rules:help
+
+A command that prints a fixed explanation and does nothing else: no file
+reads, no model call, no writes. It says, in this order:
+
+1. **Purpose.** The mod finds the ways you steer an LLM again and again
+   ("no, don't", "why did you", "always do Y") and turns them into standing
+   rules, so you stop repeating yourself.
+2. **How it works.** Your rules sit in `~/.claude/rules/card.md`. The mod puts
+   them in front of the model on every message and again after long tool
+   output, so they survive a long session. Plugin updates never touch that
+   file.
+3. **Commands.** `/rules:init` (interview, builds your file), `/rules:suggest
+   [N]` (proposes rules from your N newest sessions, default 5),
+   `/rules:help` (this text).
+4. **What leaves your machine.** Only after you say yes, your own messages
+   from the scanned sessions go to the model you are using. You approve the
+   exact wording of every rule before it is saved.
+5. **Where things are.** The user file path, the shipped default as a
+   fallback, and the log folder.
+
+The text lives in one file in the plugin so the doc and the command cannot
+drift apart. If the help text names a command or path, a test checks the
+command and path exist.
 
 ## Shipped default card
 
