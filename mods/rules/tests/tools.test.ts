@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { declareTools, recentUserMessages } from '../hooks/tools'
+import { checkUserCard, declareTools, recentUserMessages } from '../hooks/tools'
 
 const PROJECTS = '/home/u/.claude/projects'
 const entry = (name: string, size = 0, mtimeMs = 1, kind: 'file' | 'dir' = 'file') => ({ name, kind, size, mtimeMs, isLink: false })
@@ -11,6 +11,7 @@ function fake(dirs: Map<string, ReturnType<typeof entry>[]>, files: Map<string, 
   const $ = {
     env: { get: async () => home ?? undefined },
     fs: {
+      exists: async (p: string) => files.has(p),
       list: async (p: string) => dirs.get(p) ?? Promise.reject(new Error(`ENOENT: ${p}`)),
       read: async (p: string, o?: { offset?: number; length?: number }) => {
         const text = files.get(p)
@@ -75,12 +76,31 @@ test('T4 a file larger than one chunk is read in ranges and every message comes 
   for (const word of ['alpha', 'bravo', 'charlie']) expect(text).toContain(word)
 })
 
-test('T5 declareTools registers recent_user_messages with its schema in the prompt', async () => {
+test('T5 declareTools registers both tools with their schemas in the prompt', async () => {
   const { $, registered } = fake(new Map(), new Map())
 
   await declareTools($)
 
-  expect(registered.map(s => s.name)).toEqual(['recent_user_messages'])
-  expect(registered[0]?.isDeferred).toBe(false)
-  expect(JSON.stringify(registered[0]?.inputSchema)).toContain('count')
+  expect(registered.map(s => s.name).sort()).toEqual(['check_card', 'recent_user_messages'])
+  expect(registered.every(s => s.isDeferred === false)).toBe(true)
+  expect(JSON.stringify(registered.find(s => s.name === 'recent_user_messages')?.inputSchema)).toContain('count')
+})
+
+const USER_CARD = '/home/u/.claude/rules/card.md'
+
+test('T6 check_card with no user card says so', async () => {
+  expect(await checkUserCard(fake(new Map(), new Map()).$)).toBe('no user card; nothing to check')
+})
+
+test('T7 check_card lists findings as "rule n: kind: message", resolving ~ against HOME', async () => {
+  const card = 'RULES\n1. Run /nope/x.sh now.\n2. Read ~/.claude/real.md first.\n'
+  const text = await checkUserCard(fake(new Map(), new Map([[USER_CARD, card], ['/home/u/.claude/real.md', 'x']])).$)
+
+  expect(text).toBe('rule 1: missing-path: /nope/x.sh does not exist')
+})
+
+test('T8 check_card on a sound card', async () => {
+  const text = await checkUserCard(fake(new Map(), new Map([[USER_CARD, 'RULES\n1. Ask first.\n']])).$)
+
+  expect(text).toBe('no mechanical problems')
 })

@@ -1,12 +1,19 @@
 import type { EngineInterface, On } from 'claude-code'
-import { extractUserMessages } from './user-files'
+import { checkCard, extractUserMessages, pathsIn } from './user-files'
 
 const TOOL = 'mcp__rules__recent_user_messages'
+const CHECK = 'mcp__rules__check_card'
 const CHUNK = 4 * 1024 * 1024 // $.fs.read rejects a range over 4 MiB
 const MAX_CHARS = 60_000
 
 // Awaited from the one session.start hook in register.ts so the model sees the tool on its first prompt.
 export async function declareTools($: EngineInterface): Promise<void> {
+  await $.tool.register({
+    name: 'check_card',
+    description: "Mechanical checks of the user's own rules card: skipped or repeated rule numbers, duplicate rules, paths that do not exist, an unclosed tag, a missing header, and size against the budget. Read-only; answers one line per finding.",
+    inputSchema: { type: 'object', properties: {} },
+    isDeferred: false,
+  })
   await $.tool.register({
     name: 'recent_user_messages',
     description: "The user's own typed messages from their newest Claude Code sessions, across every project, newest session first. Only call it after the user has said yes to scanning their past sessions.",
@@ -51,4 +58,15 @@ export function serveTools(on: On): void {
     const count = Number.isFinite(asked) && asked >= 1 ? Math.min(asked, 50) : 5
     return { result: {}, text: await recentUserMessages($, count) }
   }).catch(() => ({ deny: 'rules: the scan tool failed' }))
+  on('tool.run', { tool: CHECK }, async $ => ({ result: {}, text: await checkUserCard($) })).catch(() => ({ deny: 'rules: the card check failed' }))
+}
+
+export async function checkUserCard($: EngineInterface): Promise<string> {
+  const home = await $.env.get('HOME')
+  const text = home === undefined ? undefined : await $.fs.read(`${home}/.claude/rules/card.md`).catch(() => undefined)
+  if (text === undefined) return 'no user card; nothing to check'
+  const found = new Set<string>()
+  for (const p of pathsIn(text)) if (await $.fs.exists(p.startsWith('~/') ? `${home}${p.slice(1)}` : p)) found.add(p)
+  const lines = checkCard(text, p => found.has(p)).map(f => `${f.rule === undefined ? '' : `rule ${f.rule}: `}${f.kind}: ${f.message}`)
+  return lines.length ? lines.join('\n') : 'no mechanical problems'
 }

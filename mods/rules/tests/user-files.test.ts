@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { extractUserMessages, hasRules, parseGuards, stripTags } from '../hooks/user-files'
+import { checkCard, extractUserMessages, hasRules, parseGuards, pathsIn, stripTags } from '../hooks/user-files'
 
 test('hasRules: header only is false', () => {
   expect(hasRules('RULES\n')).toBe(false)
@@ -61,4 +61,53 @@ test('extractUserMessages: typed prompts only, oldest first, no repeats', () => 
   ].join('\n')
 
   expect(extractUserMessages(jsonl)).toEqual(['typed one', 'block text'])
+})
+
+const real = (p: string) => p === '/real/file.sh'
+const kinds = (text: string) => checkCard(text, real).map(f => f.kind)
+
+test('checkCard: a sound card has no findings, slash commands and brackets are not trouble', () => {
+  const card = 'RULES\n1. Ask first.\n2. Run /real/file.sh before pushing. [CLAUDE.md]\n3. Use /rules:init and quote ? * [ always.\n'
+  expect(checkCard(card, real)).toEqual([])
+})
+
+test('checkCard: numbering names the skipped number', () => {
+  const f = checkCard('RULES\n1. A.\n2. B.\n4. C.\n', real)
+  expect(f.map(x => x.kind)).toEqual(['numbering'])
+  expect(f[0]?.message).toContain('3')
+})
+
+test('checkCard: a repeated number is a numbering finding', () => {
+  expect(kinds('RULES\n1. A.\n1. B.\n')).toEqual(['numbering'])
+})
+
+test('checkCard: identical rules, however spaced or cased, are duplicates', () => {
+  const f = checkCard('RULES\n1. Keep it small.\n2. keep  it SMALL. [x]\n', real)
+  expect(f.map(x => [x.kind, x.rule])).toEqual([['duplicate', 2]])
+})
+
+test('checkCard: a path that does not exist is missing-path, one that does is fine', () => {
+  const f = checkCard('RULES\n1. Run /nope/x.sh now.\n2. Run /real/file.sh now.\n', real)
+  expect(f.map(x => [x.kind, x.rule])).toEqual([['missing-path', 1]])
+  expect(f[0]?.message).toContain('/nope/x.sh')
+})
+
+test('checkCard: an unclosed tag is structure, a header-less card too', () => {
+  expect(kinds('RULES\n1. Run it. [src\n')).toEqual(['structure'])
+  expect(kinds('1. No header.\n')).toEqual(['structure'])
+})
+
+test('checkCard: over the budget is size and names the longest rules', () => {
+  const f = checkCard(`RULES\n1. Short.\n2. ${'long '.repeat(900)}\n`, real)
+  expect(f.map(x => x.kind)).toEqual(['size'])
+  expect(f[0]?.message).toContain('rule 2')
+})
+
+test('checkCard: the deliberately bad card trips every check', () => {
+  const bad = ['RULES', '1. Ask first.', '2. Keep it small.', '4. keep  it SMALL.', '5. Run /nope/x.sh [src', `6. ${'padding '.repeat(520)}`].join('\n')
+  expect(kinds(bad).sort()).toEqual(['duplicate', 'missing-path', 'numbering', 'size', 'structure'])
+})
+
+test('pathsIn: absolute and home paths only, never slash commands or URLs', () => {
+  expect(pathsIn('1. See /a/b.sh, ~/x, /rules:init, https://e.com/p and /code-review.').sort()).toEqual(['/a/b.sh', '~/x'])
 })
