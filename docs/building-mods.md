@@ -241,3 +241,47 @@ subagent tokens. *measured*
 - **Headless live checks work:** `claude -p "<prompt>" --plugin-dir mods/<name>
   --allowedTools ...`. Put the prompt before `--allowedTools`, which takes every
   word after it. For a no-mod control run, drop `--plugin-dir`. *measured*
+
+## 11. Learned making the rules mod user-owned (2026-11-29)
+
+- **`hooks.json` `modules` holds at most one path.** `claude plugin validate`
+  refuses a list of two. Call other files' functions from the one module.
+  *measured*
+- **A module may register only one matcher-less hook per event, counting every
+  file it imports.** A second `session.start` fails the load ("registered
+  twice without a matcher"). Put the second file's start-up work in a function
+  and call it from the one hook. *measured*
+- **A mod's own tool:** `await $.tool.register({ name, description, inputSchema,
+  isDeferred: false })` inside the one `session.start` hook, served by a
+  `tool.run` hook on `{ tool: 'mcp__<plugin>__<name>' }` returning
+  `{ result, text }`. Give that hook a `.catch` or validate warns. *types,
+  measured*
+- **A markdown file `commands/<name>.md` in the plugin loads as
+  `/<plugin>:<name>`.** Confirmed live with `claude --plugin-dir`; validate
+  lists them as `commands: rules:init` and so on. Frontmatter `description`
+  and `argument-hint`, body uses `$ARGUMENTS`. *measured*
+- **`$.fs` reads and writes outside the plugin root** (here
+  `~/.claude/rules/`, created on first write); get the home folder with
+  `$.env.get('HOME')`. `$.fs.list` entries carry `name`, `kind`, `size`,
+  `mtimeMs`. *measured*
+- **A test module may import only code files and `claude-code`.** No
+  `node:fs`, no `.md` (the error says "not named like code"), and the engine's
+  tsconfig and validate both scan `tests/`. Checks that read markdown from disk
+  go in a `bun:test` file outside `tests/` (here `checks/`) and run with
+  `bun test mods/<name>/checks`. *measured*
+- **The test kit's `$` only raises events** (`session.start`, `tool.call`,
+  ...). To unit-test a function that takes the engine `$`, hand it a stub of
+  just the nouns it touches (`env`, `fs`, `tool`); `tool.run` hooks do not
+  fire under the kit. *measured*
+- **An unmocked `$.store.get` in a hook throws under the kit,** and a
+  `.catch(next)` around `prompt.submit` then drops the card. Put default
+  `store.get`/`store.set`/`env.get`/`tool.register` stand-ins in the shared
+  test helper. *measured*
+- **Session transcripts** (`~/.claude/projects/<folder>/<id>.jsonl`): typed
+  prompts are `{ type: 'user', message: { content: <string> } }`, tool results
+  are `type: 'user'` rows whose content is an array starting with a
+  `tool_result` block, and hook-injected context sits in separate
+  `type: 'attachment'` rows. Read on four real sessions. *measured*
+- **`tsc -p mods/<name> --noEmit` works with the global TypeScript 7 native
+  build** and catches type errors that `validate` only reports as warnings,
+  such as `noUncheckedIndexedAccess` on `array[0]`. *measured*
