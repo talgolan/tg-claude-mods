@@ -92,15 +92,19 @@ added later if users ask for it.
 - `coverage.jsonl` moves from the plugin root to `~/.claude/rules/` so an
   update no longer erases it.
 
-## Unverified
+## Verified
 
-- Whether `$.fs` may read and write outside `$.plugin.root`. The types give
-  absolute paths but do not say what is permitted. A probe comes first; if
-  access is refused, this design needs rework before any code.
-- Whether a plugin that ships hooks can also ship skills and commands
-  (`/rules:init`, `/rules:suggest`) in the same folder.
-- Whether `$.fs.list` entries carry a modification time. If not, the scan
-  calls `$.fs.stat` on each session file to order them.
+- *Measured 2026-11-29* (probe, a live session with `--plugin-dir`): `$.fs`
+  writes and reads under `${HOME}/.claude/rules/` outside the plugin root,
+  and the folder is created as needed.
+- *Measured 2026-11-29*: a markdown file `commands/<name>.md` in the plugin
+  loads and is typed as `/rules:<name>`.
+- *Types*: `$.fs.list` entries carry `mtimeMs`, so sessions are ordered
+  without `$.fs.stat`.
+- *Measured 2026-11-29* (`claude plugin validate`): `hooks.json` `modules`
+  holds at most one path, and a module may register only one matcher-less
+  `session.start` hook. Start-up work therefore goes through the one hook in
+  `register.ts`.
 
 ## First run and /rules:init
 
