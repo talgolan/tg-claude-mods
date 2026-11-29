@@ -13,3 +13,31 @@ export function stripTags(text: string): string {
 export function hasRules(text: string): boolean {
   return /^\d+\. /m.test(text)
 }
+
+export type GuardName = 'no-fable' | 'browser-chromium'
+const GUARD_NAMES: readonly string[] = ['no-fable', 'browser-chromium']
+export type Guards = { enable: ReadonlySet<GuardName>; browserPath?: string; problem?: string }
+
+// `guards.json` is `{ "enable": [...], "browserPath": "..." }`. Anything unreadable gives
+// no guards plus a `problem`; an unknown name is dropped and named, the rest still apply.
+export function parseGuards(text: string): Guards {
+  const none = (problem?: string): Guards => ({ enable: new Set(), problem })
+  if (text.trim() === '') return none()
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch (e) {
+    return none(`not valid JSON (${e instanceof Error ? e.message : String(e)})`)
+  }
+  const obj = data as { enable?: unknown; browserPath?: unknown }
+  if (typeof data !== 'object' || data === null || !Array.isArray(obj.enable) || !obj.enable.every(n => typeof n === 'string')) {
+    return none('"enable" must be a list of guard names')
+  }
+  const names = obj.enable as string[]
+  const unknown = names.filter(n => !GUARD_NAMES.includes(n))
+  return {
+    enable: new Set(names.filter(n => GUARD_NAMES.includes(n)) as GuardName[]),
+    browserPath: typeof obj.browserPath === 'string' ? obj.browserPath : undefined,
+    problem: unknown.length ? `unknown guard: ${unknown.join(', ')}` : undefined,
+  }
+}

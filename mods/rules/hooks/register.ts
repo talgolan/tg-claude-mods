@@ -1,6 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
-import { hasRules, stripTags } from './user-files'
+import { hasRules, parseGuards, stripTags } from './user-files'
+import type { Guards } from './user-files'
 
 // ponytail: fixed guess (about 10k tokens); tune from coverage.jsonl card lines.
 const CARD_CHARS = 40_000
@@ -11,25 +12,26 @@ const seen = atom({ plugin: 'rules', key: 'seen' } as const, {})
 // Module variable on purpose: session.start re-reads card.md on every reload.
 let card: string | undefined
 
+// Opt-in guards from ~/.claude/rules/guards.json; none until a file enables them.
+let guards: Guards = parseGuards('')
+
 export { stripTags }
 
 const BROWSER_TOOLS = new Set(['gsd-browser', 'playwright', 'puppeteer', 'chrome-devtools'])
-const BROWSER_DENY = 'rules 12: browser automation runs only through gsd-browser with --browser-path /Applications/Chromium.app/Contents/MacOS/Chromium on every call; never Google Chrome, playwright, puppeteer or chrome-devtools.'
-const FABLE_DENY = 'rules 14: never the fable alias. Use model opus or sonnet.'
+const browserDeny = (path: string) => `browser automation runs only through gsd-browser with --browser-path ${path} on every call; never another browser tool.`
+const FABLE_DENY = 'the fable model alias is blocked by your guards.json.'
 
-// Rule 12 exception: DevTools remote debugging is allowed through gsd-browser,
-// and only when this exact path is passed on that call. Google Chrome refuses
+// browser-chromium guard: DevTools remote debugging is allowed through gsd-browser,
+// and only when the guard's browserPath is passed on that call. Google Chrome refuses
 // remote debugging under an admin policy, so a bare call must not fall back to it.
-const CHROMIUM = '/Applications/Chromium.app/Contents/MacOS/Chromium'
-
-function usesChromium(words: string[]): boolean {
-  return words.some((w, j) => w === `--browser-path=${CHROMIUM}` || (w === '--browser-path' && words[j + 1] === CHROMIUM))
+function usesBrowserPath(words: string[], path: string): boolean {
+  return words.some((w, j) => w === `--browser-path=${path}` || (w === '--browser-path' && words[j + 1] === path))
 }
 
 // Command words only: `rg playwright src/` and `bun add puppeteer` must pass.
 // Accepted leaks (spec): `env X=1 playwright`, scripts that call a browser tool,
 // a quoted or variable-built --browser-path (only the literal path is accepted).
-export function isBrowserCommand(command: string): boolean {
+export function isBrowserCommand(command: string, browserPath: string): boolean {
   return command.split(/&&|\|\||;|\|/).some(part => {
     const words = part.trim().split(/\s+/)
     let i = 0
@@ -38,7 +40,7 @@ export function isBrowserCommand(command: string): boolean {
       while (words[i]?.startsWith('-')) i++
     }
     const tool = words[i] ?? ''
-    if (tool === 'gsd-browser') return !usesChromium(words)
+    if (tool === 'gsd-browser') return !usesBrowserPath(words, browserPath)
     return BROWSER_TOOLS.has(tool)
   })
 }
@@ -84,6 +86,20 @@ async function loadCard($: EngineInterface): Promise<void> {
   }
 }
 
+// No file means no guards and nothing to say. A bad file means no guards and one toast.
+async function loadGuards($: EngineInterface): Promise<void> {
+  guards = parseGuards('')
+  const home = await $.env.get('HOME')
+  if (home === undefined) return
+  const text = await $.fs.read(`${home}/.claude/rules/guards.json`).catch(() => undefined)
+  if (text === undefined) return
+  guards = parseGuards(text)
+  if (guards.problem) $.ui.toast(`rules: guards.json: ${guards.problem}`)
+  if (guards.enable.has('browser-chromium') && guards.browserPath === undefined) {
+    $.ui.toast('rules: browser-chromium needs "browserPath" in guards.json, so it is off')
+  }
+}
+
 const LOG_LINES = 2_000
 
 // Appends one line and keeps the newest `max`: $.fs.read rejects files over 4 MiB.
@@ -113,13 +129,15 @@ async function markCard($: EngineInterface, loop: string, path: 'prompt' | 'spaw
 
 export const register: Register = on => {
   // Hard blocks: judged before next(), independent of the card.
-  on('tool.call', { tool: 'Bash' }, ($, e, next) =>
-    isBrowserCommand(e.command) ? { deny: BROWSER_DENY } : next(e),
-  ).catch(guardFailed)
+  on('tool.call', { tool: 'Bash' }, ($, e, next) => {
+    const path = guards.browserPath
+    return guards.enable.has('browser-chromium') && path !== undefined && isBrowserCommand(e.command, path) ? { deny: browserDeny(path) } : next(e)
+  }).catch(guardFailed)
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     await loadCard($)
+    await loadGuards($)
     return r
   })
 
@@ -136,7 +154,7 @@ export const register: Register = on => {
 
   // One agent.spawn hook per module (engine rule): the fable block judges first.
   on('agent.spawn', async ($, e, next) => {
-    if (e.model === 'fable') return { deny: FABLE_DENY }
+    if (e.model === 'fable' && guards.enable.has('no-fable')) return { deny: FABLE_DENY }
     if (card === undefined || e.resume) return next(e)
     const r = await next({ ...e, prompt: card + '\n\n' + e.prompt })
     const id = r.agentId

@@ -12,6 +12,9 @@ const CARD = 'RULES\n1. Ask.'
 // path under the test's home, so a user card and a shipped card can both be named card.md.
 const HOME = '/home/u'
 const USER_CARD = `${HOME}/.claude/rules/card.md`
+const GUARDS = `${HOME}/.claude/rules/guards.json`
+const CHROMIUM = '/Applications/Chromium.app/Contents/MacOS/Chromium'
+const GUARDS_ON = JSON.stringify({ enable: ['no-fable', 'browser-chromium'], browserPath: CHROMIUM })
 function disk(on: On, files: Map<string, string>, writes: string[] = []) {
   on('fs.read', (_, e) => {
     const text = files.get(e.path) ?? (e.path.startsWith(`${HOME}/`) ? undefined : files.get(e.path.replace(/.*\//, '')))
@@ -165,8 +168,10 @@ function tools(on: On) {
   return box
 }
 
-async function ready($: Engine, on: On) {
-  disk(on, new Map([['card.md', CARD_MD]]))
+async function ready($: Engine, on: On, guards?: string) {
+  const files = new Map([['card.md', CARD_MD]])
+  if (guards !== undefined) files.set(GUARDS, guards)
+  disk(on, files)
   engine(on)
   const box = tools(on)
   await $.session.start(START)
@@ -291,8 +296,8 @@ test('U16 count read from state survives a reload', async ($, on) => {
   expect(hasCard(crossing)).toBe(true)
 })
 
-const BROWSER_DENY = 'rules 12: browser automation runs only through gsd-browser with --browser-path /Applications/Chromium.app/Contents/MacOS/Chromium on every call; never Google Chrome, playwright, puppeteer or chrome-devtools.'
-const FABLE_DENY = 'rules 14: never the fable alias. Use model opus or sonnet.'
+const BROWSER_DENY = `browser automation runs only through gsd-browser with --browser-path ${CHROMIUM} on every call; never another browser tool.`
+const FABLE_DENY = 'the fable model alias is blocked by your guards.json.'
 
 // Records whether the engine stand-in ran, so a deny is shown to stop the call.
 function bash(on: On) {
@@ -322,7 +327,6 @@ const BLOCKED = [
   'gsd-browser --browser-path /Applications/Chromium.app/Contents/MacOS/Chromium navigate x && playwright test',
   'gsd-browser navigate --browser-path',
 ]
-const CHROMIUM = '/Applications/Chromium.app/Contents/MacOS/Chromium'
 const ALLOWED = [
   'bun run build',
   'rg playwright src/',
@@ -335,7 +339,7 @@ const ALLOWED = [
 ]
 
 test('U9 browser commands are denied before they run', async ($, on) => {
-  disk(on, new Map([['card.md', CARD_MD]]))
+  disk(on, new Map([['card.md', CARD_MD], [GUARDS, GUARDS_ON]]))
   engine(on)
   const ran = bash(on)
   await $.session.start(START)
@@ -348,7 +352,7 @@ test('U9 browser commands are denied before they run', async ($, on) => {
 })
 
 test('U10 other commands pass', async ($, on) => {
-  disk(on, new Map([['card.md', CARD_MD]]))
+  disk(on, new Map([['card.md', CARD_MD], [GUARDS, GUARDS_ON]]))
   engine(on)
   const ran = bash(on)
   await $.session.start(START)
@@ -359,7 +363,7 @@ test('U10 other commands pass', async ($, on) => {
 })
 
 test('U17b browser block holds with card.md missing', async ($, on) => {
-  disk(on, new Map())
+  disk(on, new Map([[GUARDS, GUARDS_ON]]))
   engine(on)
   const ran = bash(on)
   await $.session.start(START)
@@ -371,7 +375,7 @@ test('U17b browser block holds with card.md missing', async ($, on) => {
 })
 
 test('U11 fable spawn denied, U12 opus passes', async ($, on) => {
-  const box = await ready($, on)
+  const box = await ready($, on, GUARDS_ON)
 
   // Measured: a test's $.agent.spawn resolves { deny } rather than rejecting.
   const fable = await $.agent.spawn({ ...SPAWN, model: 'fable' })
@@ -380,6 +384,61 @@ test('U11 fable spawn denied, U12 opus passes', async ($, on) => {
 
   expect(box.spawned.length).toBe(1)
   expect(opus.agentId).toBe('a1')
+})
+
+const denyOf = (r: unknown) => (r as { deny?: string }).deny
+
+test('G1 no guards.json: nothing is blocked', async ($, on) => {
+  await ready($, on)
+
+  expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'playwright test' }))).toBeUndefined()
+  expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'gsd-browser open x' }))).toBeUndefined()
+  expect((await $.agent.spawn({ ...SPAWN, model: 'fable' })).agentId).toBe('a1')
+})
+
+test('G2 no-fable on: fable denied, sonnet passes, browser guard stays off', async ($, on) => {
+  await ready($, on, JSON.stringify({ enable: ['no-fable'] }))
+
+  expect(await $.agent.spawn({ ...SPAWN, model: 'fable' })).toEqual({ deny: FABLE_DENY })
+  expect((await $.agent.spawn({ ...SPAWN, model: 'sonnet' })).agentId).toBe('a1')
+  expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'playwright test' }))).toBeUndefined()
+})
+
+test('G3 browser-chromium with a browserPath uses that path', async ($, on) => {
+  await ready($, on, JSON.stringify({ enable: ['browser-chromium'], browserPath: '/p/Chromium' }))
+  const deny = 'browser automation runs only through gsd-browser with --browser-path /p/Chromium on every call; never another browser tool.'
+
+  expect(await $.tool.call({ tool: 'Bash', command: 'playwright test' })).toEqual({ deny })
+  expect(await $.tool.call({ tool: 'Bash', command: 'gsd-browser open x' })).toEqual({ deny })
+  expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'gsd-browser open x --browser-path /p/Chromium' }))).toBeUndefined()
+})
+
+test('G4 browser-chromium without a browserPath stays off and toasts once', async ($, on) => {
+  const box = await ready($, on, JSON.stringify({ enable: ['browser-chromium'] }))
+
+  expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'playwright test' }))).toBeUndefined()
+  expect(box.toasts.length).toBe(1)
+  expect(box.toasts[0]).toContain('browserPath')
+})
+
+test('G5 invalid guards.json: no guards, one toast', async ($, on) => {
+  const box = await ready($, on, 'not json')
+
+  expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'playwright test' }))).toBeUndefined()
+  expect((await $.agent.spawn({ ...SPAWN, model: 'fable' })).agentId).toBe('a1')
+  expect(box.toasts.length).toBe(1)
+})
+
+test('G6 deny text carries no rule number', async ($, on) => {
+  await ready($, on, GUARDS_ON)
+
+  const browser = denyOf(await $.tool.call({ tool: 'Bash', command: 'playwright test' }))
+  const fable = denyOf(await $.agent.spawn({ ...SPAWN, model: 'fable' }))
+
+  expect(browser).toBeDefined()
+  expect(fable).toBeDefined()
+  expect(browser).not.toMatch(/\brules? \d+/i)
+  expect(fable).not.toMatch(/\brules? \d+/i)
 })
 
 test('U9b guard handler fails closed', () => {
