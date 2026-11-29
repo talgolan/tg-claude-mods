@@ -1,1 +1,1 @@
-{ "name": "rules", "version": "0.2.5", "author": { "name": "Tal Golan" }, "license": "MIT", "description": "Injects the standing rules card into every loop and limits browser automation to gsd-browser with Chromium.app and blocks the fable alias.", "types": "./types/index.d.ts" }
+{ "name": "rules", "version": "0.2.6", "author": { "name": "Tal Golan" }, "license": "MIT", "description": "Injects the standing rules card into every loop and limits browser automation to gsd-browser with Chromium.app and blocks the fable alias.", "types": "./types/index.d.ts" }
