@@ -89,3 +89,30 @@ Settles the two unverified items in the spec. If either fails, stop and report: 
 - [ ] **Step 7: Commit** (`rules: read the user's card first, shipped card as fallback`).
 
 ---
+
+### Task 3: Opt-in guards from `guards.json`
+
+**Files:**
+- Modify: `mods/rules/hooks/register.ts` (constants at lines 22-33, `isBrowserCommand` and `usesChromium`, the `tool.call` and `agent.spawn` hooks), `mods/rules/tests/rules.test.ts` (the existing browser and fable tests, lines 231-300)
+- Modify: `mods/rules/hooks/user-files.ts`, `mods/rules/tests/user-files.test.ts`
+
+**Interfaces:**
+- Consumes: `resolveCard`'s home lookup from Task 2 (extract a small `homeOf($): Promise<string | undefined>` if both need it).
+- Produces in `user-files.ts`: `parseGuards(text: string): { enable: ReadonlySet<'no-fable' | 'browser-chromium'>; browserPath?: string; problem?: string }`. Invalid JSON, a non-object, or `enable` not an array of strings gives an empty `enable` and a `problem` string. Unknown names are dropped and named in `problem`.
+- Produces in `register.ts`: `isBrowserCommand(command: string, browserPath: string): boolean` (the hardcoded `CHROMIUM` constant is deleted); module variable `guards` set on `session.start`.
+
+- [ ] **Step 1: Write failing pure tests** for `parseGuards`: `''` gives empty set and no problem; `'{"enable":["no-fable"]}'` gives that set; `'not json'`, `'{"enable":"no-fable"}'` and `'[]'` each give an empty set and a `problem`; `'{"enable":["x"]}'` gives an empty set and a `problem` naming `x`.
+- [ ] **Step 2: Write failing hook tests** in `rules.test.ts`:
+  - `G1`: no `guards.json`: `gsd-browser open x` and `playwright test` are not denied; an Agent spawn with `model: 'fable'` is not denied.
+  - `G2`: `enable: ["no-fable"]`: a `fable` spawn is denied with `FABLE_DENY`; a `sonnet` spawn passes.
+  - `G3`: `enable: ["browser-chromium"], browserPath: "/p/Chromium"`: `playwright test` and a bare `gsd-browser open x` are denied; `gsd-browser open x --browser-path /p/Chromium` passes.
+  - `G4`: `browser-chromium` with no `browserPath`: `playwright test` passes; exactly one toast mentions `browserPath`.
+  - `G5`: invalid JSON: nothing denied, exactly one toast.
+  - `G6`: the deny strings in `G2` and `G3` contain neither `rules 12` nor `rules 14`.
+- [ ] **Step 3: Run** `claude plugin test mods/rules`. Expected: the new tests FAIL.
+- [ ] **Step 4: Implement `parseGuards`**, then in `register.ts` read `${home}/.claude/rules/guards.json` on `session.start` (a missing file means no guards and no toast; an unreadable or invalid one means no guards and one toast with `problem`). `BROWSER_DENY` becomes a function of `browserPath`: `browser automation runs only through gsd-browser with --browser-path <browserPath> on every call; never another browser tool.` `FABLE_DENY` becomes `the fable model alias is blocked by your guards.json.` The Bash hook denies only when `browser-chromium` is enabled and `browserPath` is set; `agent.spawn` denies `fable` only when `no-fable` is enabled. The fail-closed `.catch(guardFailed)` stays on both.
+- [ ] **Step 5: Update the existing browser and fable tests** to enable the guards through a `guards.json` in the `disk` map and to expect the new deny strings. Each must still assert a deny; none is deleted or skipped. State this in the commit message.
+- [ ] **Step 6: Run** `claude plugin test mods/rules`. Expected: all PASS.
+- [ ] **Step 7: Commit** (`rules: guards are opt-in through guards.json, deny text without rule numbers`).
+
+---
