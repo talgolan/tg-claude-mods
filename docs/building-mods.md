@@ -289,8 +289,8 @@ subagent tokens. *measured*
   a headless `claude -p` listed `~/.claude/rules/card.md` among the files in
   its context with the mod not involved. A file a mod also injects is
   therefore in context twice, and it keeps applying with the mod removed.
-  Files that do not end in `.md` (a `.bak-<stamp>` backup) are not loaded.
-  *measured*
+  Files that do not end in `.md` (a `.bak-<stamp>` backup) are not loaded, so
+  the rules mod names its user card `card.txt`. *measured*
 - **A `tool.check` hook may answer `{ decision: 'ask', reason }`,** which puts
   the call in front of the person. In a headless run nobody can answer, so
   the call is refused with that reason. Use it to gate a tool that reads the

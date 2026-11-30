@@ -8,12 +8,15 @@ const user = (text: string) => JSON.stringify({ type: 'user', message: { content
 // Stubs only the boundaries the tool touches: env, a projects tree on disk, and tool registration.
 function fake(dirs: Map<string, ReturnType<typeof entry>[]>, files: Map<string, string>, home: string | null = '/home/u') {
   const registered: { name: string; isDeferred?: boolean; inputSchema: Record<string, unknown> }[] = []
+  const reads: string[] = []
   const $ = {
     env: { get: async () => home ?? undefined },
+    session: { id: async () => 'cur' },
     fs: {
       exists: async (p: string) => files.has(p),
       list: async (p: string) => dirs.get(p) ?? Promise.reject(new Error(`ENOENT: ${p}`)),
       read: async (p: string, o?: { offset?: number; length?: number }) => {
+        reads.push(p)
         const text = files.get(p)
         if (text === undefined) throw new Error(`ENOENT: ${p}`)
         const from = o?.offset ?? 0
@@ -22,7 +25,7 @@ function fake(dirs: Map<string, ReturnType<typeof entry>[]>, files: Map<string, 
     },
     tool: { register: async (spec: (typeof registered)[number]) => { registered.push(spec) } },
   } as never
-  return { $, registered }
+  return { $, registered, reads }
 }
 
 function twoProjects() {
@@ -86,7 +89,7 @@ test('T5 declareTools registers both tools with their schemas in the prompt', as
   expect(JSON.stringify(registered.find(s => s.name === 'recent_user_messages')?.inputSchema)).toContain('count')
 })
 
-const USER_CARD = '/home/u/.claude/rules/card.md'
+const USER_CARD = '/home/u/.claude/rules/card.txt'
 
 test('T6 check_card with no user card says so', async () => {
   expect(await checkUserCard(fake(new Map(), new Map()).$)).toBe('no user card; nothing to check')
@@ -114,7 +117,7 @@ test('T10 check_card on a card that exists but cannot be read says so, not "no u
   const { $ } = fake(new Map(), new Map([[USER_CARD, 'x']]))
   ;($ as { fs: { read: unknown } }).fs.read = async () => { throw new Error('EACCES') }
 
-  expect(await checkUserCard($)).toBe('your card.md exists but could not be read')
+  expect(await checkUserCard($)).toBe('your card.txt exists but could not be read')
 })
 
 test('T11 the scan tool is gated: the engine asks the person before it runs', () => {
@@ -122,4 +125,45 @@ test('T11 the scan tool is gated: the engine asks the person before it runs', ()
 
   expect(gate.decision).toBe('ask')
   expect(gate.reason).toContain('every project')
+})
+
+test('T12 the session running the scan is never read: it would read itself', async () => {
+  const cur = user('this very session')
+  const old = user('an older session')
+  const dirs = new Map([[PROJECTS, [entry('p', 0, 1, 'dir')]], [`${PROJECTS}/p`, [entry('cur.jsonl', cur.length, 900), entry('old.jsonl', old.length, 100)]]])
+
+  const text = await recentUserMessages(fake(dirs, new Map([[`${PROJECTS}/p/cur.jsonl`, cur], [`${PROJECTS}/p/old.jsonl`, old]])).$, 1)
+
+  expect(text).toContain('an older session')
+  expect(text).not.toContain('this very session')
+})
+
+test('T13 once the answer is full, older sessions are not read at all', async () => {
+  const big = user('x'.repeat(70_000))
+  const small = user('older and never read')
+  const dirs = new Map([[PROJECTS, [entry('p', 0, 1, 'dir')]], [`${PROJECTS}/p`, [entry('new.jsonl', big.length, 500), entry('old.jsonl', small.length, 100)]]])
+  const f = fake(dirs, new Map([[`${PROJECTS}/p/new.jsonl`, big], [`${PROJECTS}/p/old.jsonl`, small]]))
+
+  await recentUserMessages(f.$, 5)
+
+  expect(f.reads).toEqual([`${PROJECTS}/p/new.jsonl`])
+})
+
+test('T13b only the tail of a long session file is read, a cut first line is skipped', async () => {
+  const rows = [user('alpha'), user('bravo'), user('charlie')]
+  const body = rows.join('\n')
+  const dirs = new Map([[PROJECTS, [entry('p', 0, 1, 'dir')]], [`${PROJECTS}/p`, [entry('s.jsonl', body.length, 5)]]])
+
+  const text = await recentUserMessages(fake(dirs, new Map([[`${PROJECTS}/p/s.jsonl`, body]])).$, 1, 4 * 1024 * 1024, rows[2]!.length + 3)
+
+  expect(text).toContain('charlie')
+  expect(text).not.toContain('alpha')
+  expect(text).not.toContain('bravo')
+})
+
+test('T14 check_card on a header-only card does not claim all is well', async () => {
+  const text = await checkUserCard(fake(new Map(), new Map([[USER_CARD, 'RULES\n']])).$)
+
+  expect(text).toContain('structure')
+  expect(text).toContain('no numbered rules')
 })

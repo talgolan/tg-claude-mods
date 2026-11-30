@@ -23,7 +23,7 @@ their own.
 
 ## Goals
 
-- The user's rules live in `~/.claude/rules/card.md`. A plugin update never
+- The user's rules live in `~/.claude/rules/card.txt`. A plugin update never
   writes there.
 - A fresh install works with no setup: if the user file is missing, the mod
   injects a shipped default card of generic rules.
@@ -57,7 +57,7 @@ their own.
 How the user's rules are stored and how updates leave them alone.
 
 - **A. User file, shipped card as fallback (chosen).** The mod reads
-  `~/.claude/rules/card.md` if it exists, else the shipped `card.md` in the
+  `~/.claude/rules/card.txt` if it exists, else the shipped `card.md` in the
   plugin. An update replaces only the shipped card. Smallest change: it
   touches `loadCard` and little else. Cost: a user who copied the defaults
   never sees defaults added later.
@@ -67,17 +67,24 @@ How the user's rules are stored and how updates leave them alone.
 - **C. Copy on first run.** A is plus a seed copy of the default into the user
   folder and a toast when the shipped card changes. A bit more code than A.
 
-A was recommended and the author's requested paths (`~/.claude/rules/card.md`,
+A was recommended and the author's requested paths (`~/.claude/rules/card.txt`,
 `/rules:init`, `/rules:suggest`) match it. C's "new defaults" toast can be
 added later if users ask for it.
 
 ## Loading
 
 - On `session.start` the mod resolves the home directory with
-  `$.env.get("HOME")` and reads `${HOME}/.claude/rules/card.md`. Missing file:
+  `$.env.get("HOME")` and reads `${HOME}/.claude/rules/card.txt`. Missing file:
   read `${$.plugin.root}/card.md` and mark the session "first run". If
-  `HOME` comes back `undefined`, treat the user file as missing and toast
-  once.
+  `HOME` comes back `undefined`, treat the user file as missing and toast at
+  each session start (a reload counts as one).
+- The user card is `card.txt`, not `card.md`. *Measured:* Claude Code loads
+  every `.md` under `~/.claude/rules/` by itself, so a `card.md` would sit in
+  context twice and keep applying with the mod removed. A `card.txt` and its
+  `card.txt.bak-<stamp>` backups are not loaded.
+- A user card that exists but cannot be read is not a missing card: the mod
+  injects nothing, says so on the status line, and makes no first-run offer.
+  The same holds for `guards.json` (one toast, no guards).
 - Tag stripping (`stripTags`) applies to both, unchanged.
 - The user file is plain text in the same format as today: a header line, then
   numbered rules, optional trailing `[source]` tags.
@@ -144,7 +151,7 @@ the offer is not repeated. The shipped default keeps applying, and
 `/rules:init` still works any time.
 
 **An existing file.** `/rules:init` on a user file that exists asks first and
-copies the old file to `card.md.bak-<YYYYmmdd-HHMMSS>` before writing, so a
+copies the old file to `card.txt.bak-<YYYYmmdd-HHMMSS>` before writing, so a
 second run does not overwrite the first backup.
 
 **Past sessions.** After the profile, and before any scan, the interview asks: "Scan your 5 most recent
@@ -174,11 +181,14 @@ next numbers. Nothing is written without the yes.
   `attachment` rows, and typed prompts are `type: "user"` rows with string
   content. Filtering by row shape therefore leaves what the user typed; the
   mod also de-duplicates identical blocks.
-- A cheap model (`$.model.complete`) reads batches and returns recurring
-  corrections with a count and one example each. The count and example show
-  the user why a rule was proposed.
-- Output cap: the newest N sessions, and a ceiling on characters sent per
-  scan, so one huge session cannot dominate.
+- The model the user is working with reads the messages (the consent text
+  says so) and finds recurring corrections, each with a count and one example.
+  The count and example show the user why a rule was proposed.
+- The session running the scan is skipped (it would read itself). Output cap:
+  the newest N sessions, only the last 8 MiB of each file, and 60,000
+  characters in all; once the answer is full, older sessions are not read.
+- The scan tool is gated: a `tool.check` hook answers `ask`, so the engine
+  asks the person before the call runs, whatever the model was told.
 
 **Privacy.** Transcripts can hold secrets and internal names. The scan sends
 only the user's own messages, only after a yes, and says so before it starts.
@@ -191,7 +201,7 @@ before release.
 
 **No rule is added, edited or deleted without the user's specific approval
 of that exact change.** This holds for every path that can touch
-`~/.claude/rules/card.md` and `guards.json`: `/rules:init`, `/rules:suggest`,
+`~/.claude/rules/card.txt` and `guards.json`: `/rules:init`, `/rules:suggest`,
 `/rules:audit`, and anything later.
 
 - Each change is shown as its own proposal: the new text, or old text beside
@@ -241,7 +251,7 @@ Checks:
   work never touches.
 - **Conflicts and duplicates.** Two rules that disagree or say the same thing.
 - **Size.** The card against the token budget, and the longest rules.
-- **Structure.** Numbering gaps, a malformed tag, a missing header line.
+- **Structure.** Numbering gaps, a malformed tag, a missing header line, a card with no numbered rules, and a mention of a rule number that does not exist.
 
 With a yes, it also reads the newest N sessions (default 5, any project,
 same consent text as `/rules:suggest`) to see which rules the user's work
@@ -255,7 +265,7 @@ reads, no model call, no writes. It says, in this order:
 1. **Purpose.** The mod finds the ways you steer an LLM again and again
    ("no, don't", "why did you", "always do Y") and turns them into standing
    rules, so you stop repeating yourself.
-2. **How it works.** Your rules sit in `~/.claude/rules/card.md`. The mod puts
+2. **How it works.** Your rules sit in `~/.claude/rules/card.txt`. The mod puts
    them in front of the model on every message and again after long tool
    output, so they survive a long session. Plugin updates never touch that
    file.
@@ -294,7 +304,7 @@ monitor delegated work, write long docs piece by piece, commit and push only
 when asked, scan for secrets before a push, verify before claiming done.
 The author's personal rules (stack, shell, browser, prose, memory naming,
 version display, manual-test scripts, logging library) leave the shipped
-card and stay only in the author's own `~/.claude/rules/card.md`.
+card and stay only in the author's own `~/.claude/rules/card.txt`.
 
 The author's current card is copied there before release, so the author's
 own sessions see no change.
@@ -342,7 +352,7 @@ run; a plugin update (shipped card replaced) leaves the user file byte-equal;
 scan reads only user messages and honours N, and skips hook-injected text.
 Guards: none enabled with no `guards.json`; `no-fable` denies the alias;
 `browser-chromium` without `browserPath` stays off and toasts once; deny text
-carries no rule numbers. Approval: no code path writes `card.md` or
+carries no rule numbers. Approval: no code path writes `card.txt` or
 `guards.json` except through a command the user ran; session start, plugin
 update and an ignored offer leave both files byte-equal. The audit's
 mechanical checks (numbering gaps, budget, a cited path that does not exist)

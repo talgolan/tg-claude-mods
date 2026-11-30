@@ -1,6 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
-import { hasRules, parseGuards, stripTags } from './user-files'
+import { USER_CARD, hasRules, parseGuards, stripTags } from './user-files'
 import { declareTools, serveTools } from './tools'
 import type { Guards } from './user-files'
 
@@ -69,7 +69,7 @@ export let firstRun = false
 export async function resolveCard($: EngineInterface): Promise<{ text: string | undefined; source: 'user' | 'shipped' | 'none'; home: string | undefined; reason?: 'no-rules' | 'unreadable' }> {
   const home = await $.env.get('HOME')
   if (home !== undefined) {
-    const file = `${home}/.claude/rules/card.md`
+    const file = `${home}/.claude/rules/${USER_CARD}`
     // A card that is there but cannot be read is not a missing card: say so, do not fall back.
     if (await $.fs.exists(file).catch(() => false)) {
       const user = await $.fs.read(file).then(stripTags, () => undefined)
@@ -89,9 +89,9 @@ async function loadCard($: EngineInterface): Promise<void> {
   logDir = r.home === undefined ? undefined : `${r.home}/.claude/rules`
   if (r.home === undefined) $.ui.toast('rules: HOME is not set, using the shipped rules')
   if (r.reason === 'no-rules') {
-    $.ui.status('rules: your card.md has no rules, none injected')
+    $.ui.status('rules: your card.txt has no rules, none injected')
   } else if (r.reason === 'unreadable') {
-    $.ui.status('rules: your card.md could not be read, none injected')
+    $.ui.status('rules: your card.txt could not be read, none injected')
   } else if (card === undefined) {
     $.ui.toast(`rules: could not read ${$.plugin.root}/card.md, no rules injected`)
     $.ui.status('rules: card.md missing, no rules injected')

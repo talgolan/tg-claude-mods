@@ -124,3 +124,21 @@ test('extractUserMessages: skill bodies, command wrappers and task notes are not
 
   expect(extractUserMessages(jsonl)).toEqual(['please stop adding features'])
 })
+
+test('checkCard: a card with no numbered rules says what a rule looks like', () => {
+  for (const text of ['RULES\n', 'RULES\n- Ask first.\n2) Keep it small.\n']) {
+    const f = checkCard(text, real)
+    expect(f.map(x => x.kind)).toEqual(['structure'])
+    expect(f[0]?.message).toContain('1. ')
+  }
+})
+
+test('checkCard: a mention of a rule that does not exist is a reference finding', () => {
+  const f = checkCard('RULES\n1. Ask first.\n2. Commit only when asked (rule 9 excepted).\n', real)
+  expect(f.map(x => [x.kind, x.rule])).toEqual([['reference', 2]])
+  expect(f[0]?.message).toContain('rule 9')
+})
+
+test('checkCard: a mention of a rule that exists is fine', () => {
+  expect(checkCard('RULES\n1. Ask first.\n2. Commit only when asked (rule 1 excepted).\n', real)).toEqual([])
+})

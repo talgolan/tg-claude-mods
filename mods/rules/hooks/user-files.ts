@@ -66,7 +66,10 @@ export function extractUserMessages(jsonl: string): string[] {
   return [...seen]
 }
 
-export type Finding = { rule?: number; kind: 'numbering' | 'duplicate' | 'size' | 'structure' | 'missing-path'; message: string }
+// Claude Code loads every .md under ~/.claude/rules by itself, so the user card must not end in .md.
+export const USER_CARD = 'card.txt'
+
+export type Finding = { rule?: number; kind: 'numbering' | 'duplicate' | 'size' | 'structure' | 'missing-path' | 'reference'; message: string }
 
 const BUDGET = 4000 // about 1,000 tokens: the card rides on every prompt
 // An absolute path with two segments, or a home path. `/rules:init` and `/code-review` are commands, not paths.
@@ -94,6 +97,10 @@ export function checkCard(text: string, exists: (path: string) => boolean): Find
     if (/ \[[^\s\]][^\]]*$/.test(body)) findings.push({ rule: n, kind: 'structure', message: 'a tag is opened with [ and never closed' })
   }
 
+  if (rules.length === 0) {
+    findings.push({ kind: 'structure', message: 'the card has no numbered rules; a rule is a line like "1. text"' })
+  }
+
   const seen = new Set<number>()
   for (const { n } of rules) {
     if (seen.has(n)) findings.push({ kind: 'numbering', message: `rule number ${n} appears more than once` })
@@ -101,6 +108,13 @@ export function checkCard(text: string, exists: (path: string) => boolean): Find
   }
   const gaps = Array.from({ length: Math.max(0, ...seen) }, (_, i) => i + 1).filter(n => !seen.has(n))
   if (gaps.length) findings.push({ kind: 'numbering', message: `rule numbers skip ${gaps.join(', ')}` })
+
+  for (const { n, body } of rules) {
+    for (const m of body.matchAll(/\brules? (\d+)\b/gi)) {
+      const ref = Number(m[1])
+      if (!seen.has(ref)) findings.push({ rule: n, kind: 'reference', message: `mentions rule ${ref}, which does not exist` })
+    }
+  }
 
   const first = new Map<string, number>()
   for (const { n, body } of rules) {

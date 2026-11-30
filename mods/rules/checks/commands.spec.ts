@@ -15,7 +15,7 @@ test('C1 help names every command that exists, and the files it points at', () =
 
   expect(commands().sort()).toEqual(['audit', 'help', 'init', 'suggest'])
   for (const name of commands()) expect(help).toContain(`/rules:${name}`)
-  expect(help).toContain('~/.claude/rules/card.md')
+  expect(help).toContain('~/.claude/rules/card.txt')
   expect(help).toContain('guards.json')
 })
 
@@ -51,4 +51,12 @@ test('C5 commands that write say a new card applies from the next session or aft
     expect(text).toContain('/reload-plugins')
     expect(text.toLowerCase()).toContain('next session')
   }
+})
+
+test('C6 no command names the user card as card.md: Claude Code loads every .md in ~/.claude/rules itself', () => {
+  for (const name of commands()) expect(read(`commands/${name}.md`)).not.toContain('~/.claude/rules/card.md')
+})
+
+test('C7 init gives the reason with each drop or edit it proposes', () => {
+  expect(read('commands/init.md').toLowerCase()).toContain('reason')
 })

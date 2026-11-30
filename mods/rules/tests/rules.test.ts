@@ -11,7 +11,7 @@ const CARD = 'RULES\n1. Ask.'
 // A key with a slash matches the exact path. A bare key matches by basename, but never for a
 // path under the test's home, so a user card and a shipped card can both be named card.md.
 const HOME = '/home/u'
-const USER_CARD = `${HOME}/.claude/rules/card.md`
+const USER_CARD = `${HOME}/.claude/rules/card.txt`
 const LOG = `${HOME}/.claude/rules/coverage.jsonl`
 const GUARDS = `${HOME}/.claude/rules/guards.json`
 const CHROMIUM = '/Applications/Chromium.app/Contents/MacOS/Chromium'
@@ -195,6 +195,33 @@ test('U24 session start never writes the card or guards file', async ($, on) => 
   await $.session.start(START)
 
   expect(writes.filter(p => /card\.md$|guards\.json$/.test(p))).toEqual([])
+})
+
+test('U24b an ignored offer and a reload leave the user card and guards file untouched', async ($, on) => {
+  const writes: string[] = []
+  const files = new Map([[USER_CARD, 'RULES\n1. Mine.\n'], [GUARDS, GUARDS_ON], ['card.md', CARD_MD]])
+  disk(on, files, writes)
+  engine(on, HOME, new Map())
+  await $.session.start(START)
+  await $.prompt.submit(SUBMIT)
+  await $.prompt.submit(SUBMIT)
+
+  expect(writes.filter(p => /card\.txt$|guards\.json$/.test(p))).toEqual([])
+  expect(files.get(USER_CARD)).toBe('RULES\n1. Mine.\n')
+})
+
+test('U24c a plugin update replaces the shipped card and leaves the user card byte-equal', async ($, on) => {
+  const writes: string[] = []
+  const files = new Map([[USER_CARD, 'RULES\n1. Mine.\n'], ['card.md', CARD_MD]])
+  disk(on, files, writes)
+  engine(on)
+  await $.session.start(START)
+  files.set('card.md', 'RULES\n1. A new shipped rule.\n')
+  await $.session.start(START)
+
+  expect(files.get(USER_CARD)).toBe('RULES\n1. Mine.\n')
+  expect(writes.filter(p => /card\.txt$|guards\.json$/.test(p))).toEqual([])
+  expect((await $.prompt.submit(SUBMIT)).context).toEqual(['RULES\n1. Mine.'])
 })
 
 const OFFER = 'rules: this user has no rules file of their own yet. Tell them once, in one sentence, that /rules:init builds one by interview and /rules:help explains the mod. Do not start the interview unless they ask.'
