@@ -285,3 +285,25 @@ subagent tokens. *measured*
 - **`tsc -p mods/<name> --noEmit` works with the global TypeScript 7 native
   build** and catches type errors that `validate` only reports as warnings,
   such as `noUncheckedIndexedAccess` on `array[0]`. *measured*
+- **Claude Code loads `~/.claude/rules/*.md` itself,** recursively, at launch:
+  a headless `claude -p` listed `~/.claude/rules/card.md` among the files in
+  its context with the mod not involved. A file a mod also injects is
+  therefore in context twice, and it keeps applying with the mod removed.
+  Files that do not end in `.md` (a `.bak-<stamp>` backup) are not loaded.
+  *measured*
+- **A `tool.check` hook may answer `{ decision: 'ask', reason }`,** which puts
+  the call in front of the person. In a headless run nobody can answer, so
+  the call is refused with that reason. Use it to gate a tool that reads the
+  person's own data, so consent never rests on the model's compliance alone.
+  *types, measured*
+- **A registered tool must answer with a string (or array) `result`.** An
+  object (`{}`) is refused at run time with "does not match its output
+  shape", and no unit test sees it because `tool.run` does not fire under the
+  kit. Check with `claude -p "<prompt>" --plugin-dir mods/<name>` on a tidy
+  tree (a Stop hook that sees uncommitted changes can swallow the answer).
+  *measured*
+- **Driving an interactive session from tmux works for checks that need a
+  real session:** `tmux new-session -d`, `send-keys -l` for the text and a
+  separate `send-keys Enter` a moment later (an Enter sent in the same call
+  was swallowed once), `capture-pane -p` to read. A fresh `HOME` forces a
+  login, so use the real one and move the folder under test aside. *measured*

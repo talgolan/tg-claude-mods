@@ -37,3 +37,18 @@ test('C3 the shipped card is exactly the 12 generic rules, clean and within budg
   expect(card.length).toBeLessThan(4000)
   expect(checkCard(card, () => true)).toEqual([])
 })
+
+test('C4 suggest checks for a card before it asks to scan, so no approvals are wasted', () => {
+  const text = read('commands/suggest.md')
+
+  expect(text.indexOf('/rules:init')).toBeGreaterThan(-1)
+  expect(text.indexOf('/rules:init')).toBeLessThan(text.indexOf('Scan your N most recent sessions'))
+})
+
+test('C5 commands that write say a new card applies from the next session or after /reload-plugins', () => {
+  for (const name of ['init', 'suggest', 'audit']) {
+    const text = read(`commands/${name}.md`)
+    expect(text).toContain('/reload-plugins')
+    expect(text.toLowerCase()).toContain('next session')
+  }
+})

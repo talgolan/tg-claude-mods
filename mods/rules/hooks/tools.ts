@@ -55,7 +55,14 @@ export async function recentUserMessages($: EngineInterface, count: number, chun
 // A registered tool answers with a string result; an object is refused ("does not match its output shape").
 export const answer = (text: string) => ({ result: text, text })
 
+// The person is asked before the scan tool runs, so reading every project's messages never rests on the model alone.
+export const scanGate = () => ({
+  decision: 'ask' as const,
+  reason: "Read your typed messages from your recent sessions in every project and send them to the model.",
+})
+
 export function serveTools(on: On): void {
+  on('tool.check', { tool: TOOL }, () => scanGate()).catch(() => ({ decision: 'deny' as const, reason: 'rules: the scan gate failed' }))
   on('tool.run', { tool: TOOL }, async ($, e) => {
     const asked = Math.trunc(Number((e as unknown as { count?: unknown }).count))
     const count = Number.isFinite(asked) && asked >= 1 ? Math.min(asked, 50) : 5
@@ -66,8 +73,10 @@ export function serveTools(on: On): void {
 
 export async function checkUserCard($: EngineInterface): Promise<string> {
   const home = await $.env.get('HOME')
-  const text = home === undefined ? undefined : await $.fs.read(`${home}/.claude/rules/card.md`).catch(() => undefined)
-  if (text === undefined) return 'no user card; nothing to check'
+  const file = `${home}/.claude/rules/card.md`
+  if (home === undefined || !(await $.fs.exists(file))) return 'no user card; nothing to check'
+  const text = await $.fs.read(file).catch(() => undefined)
+  if (text === undefined) return 'your card.md exists but could not be read'
   const found = new Set<string>()
   for (const p of pathsIn(text)) if (await $.fs.exists(p.startsWith('~/') ? `${home}${p.slice(1)}` : p)) found.add(p)
   const lines = checkCard(text, p => found.has(p)).map(f => `${f.rule === undefined ? '' : `rule ${f.rule}: `}${f.kind}: ${f.message}`)

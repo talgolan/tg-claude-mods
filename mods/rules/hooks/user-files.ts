@@ -45,20 +45,23 @@ export function parseGuards(text: string): Guards {
 // The user's own typed messages from one session's .jsonl, oldest first, repeats dropped.
 // Tool results (array rows of tool_result blocks) and hook-injected context (separate
 // `attachment` rows) are other row shapes, so filtering by shape leaves only what was typed.
+// Rows that look typed but are not: slash-command wrappers and background-task notes.
+const NOT_TYPED = /^<(command-|local-command-|task-notification|system-reminder)/
+
 export function extractUserMessages(jsonl: string): string[] {
   const seen = new Set<string>()
   for (const line of jsonl.split('\n')) {
-    let row: { type?: string; message?: { content?: unknown } } | null
+    let row: { type?: string; isMeta?: boolean; message?: { content?: unknown } } | null
     try {
       row = JSON.parse(line)
     } catch {
       continue // a blank line or one cut at a chunk edge
     }
-    if (row?.type !== 'user') continue
+    if (row?.type !== 'user' || row.isMeta) continue // isMeta rows are skill bodies and command captions
     const c = row.message?.content
     const blocks = Array.isArray(c) ? (c as { type?: string; text?: string }[]) : undefined
     const text = typeof c === 'string' ? c : blocks?.length && blocks.every(b => b?.type === 'text') ? blocks.map(b => b.text).join('\n') : ''
-    if (text.trim()) seen.add(text)
+    if (text.trim() && !NOT_TYPED.test(text.trimStart())) seen.add(text)
   }
   return [...seen]
 }

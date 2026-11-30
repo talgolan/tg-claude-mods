@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { answer, checkUserCard, declareTools, recentUserMessages } from '../hooks/tools'
+import { answer, checkUserCard, declareTools, recentUserMessages, scanGate } from '../hooks/tools'
 
 const PROJECTS = '/home/u/.claude/projects'
 const entry = (name: string, size = 0, mtimeMs = 1, kind: 'file' | 'dir' = 'file') => ({ name, kind, size, mtimeMs, isLink: false })
@@ -108,4 +108,18 @@ test('T8 check_card on a sound card', async () => {
 test('T9 a tool answer carries a string result, which the engine requires for a registered tool', () => {
   expect(typeof answer('hi').result).toBe('string')
   expect(answer('hi').text).toBe('hi')
+})
+
+test('T10 check_card on a card that exists but cannot be read says so, not "no user card"', async () => {
+  const { $ } = fake(new Map(), new Map([[USER_CARD, 'x']]))
+  ;($ as { fs: { read: unknown } }).fs.read = async () => { throw new Error('EACCES') }
+
+  expect(await checkUserCard($)).toBe('your card.md exists but could not be read')
+})
+
+test('T11 the scan tool is gated: the engine asks the person before it runs', () => {
+  const gate = scanGate()
+
+  expect(gate.decision).toBe('ask')
+  expect(gate.reason).toContain('every project')
 })

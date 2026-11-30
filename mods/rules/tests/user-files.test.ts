@@ -111,3 +111,16 @@ test('checkCard: the deliberately bad card trips every check', () => {
 test('pathsIn: absolute and home paths only, never slash commands or URLs', () => {
   expect(pathsIn('1. See /a/b.sh, ~/x, /rules:init, https://e.com/p and /code-review.').sort()).toEqual(['/a/b.sh', '~/x'])
 })
+
+test('extractUserMessages: skill bodies, command wrappers and task notes are not typed prompts', () => {
+  const jsonl = [
+    row({ type: 'user', isMeta: true, message: { content: [{ type: 'text', text: 'Base directory for this skill: /x' }] } }),
+    row({ type: 'user', isMeta: true, message: { content: '<local-command-caveat>The command below was run directly</local-command-caveat>' } }),
+    row({ type: 'user', message: { content: '<command-name>/plugin</command-name>' } }),
+    row({ type: 'user', message: { content: '<local-command-stdout>Updated rules.</local-command-stdout>' } }),
+    row({ type: 'user', message: { content: '<task-notification>agent finished</task-notification>' } }),
+    row({ type: 'user', message: { content: 'please stop adding features' } }),
+  ].join('\n')
+
+  expect(extractUserMessages(jsonl)).toEqual(['please stop adding features'])
+})

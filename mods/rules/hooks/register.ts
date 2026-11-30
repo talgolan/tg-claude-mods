@@ -66,11 +66,14 @@ export let firstRun = false
 
 // The user's card wins; the shipped card is the fallback. A user card with no rules
 // injects nothing (`reason: 'no-rules'`), it never falls back silently.
-export async function resolveCard($: EngineInterface): Promise<{ text: string | undefined; source: 'user' | 'shipped' | 'none'; home: string | undefined; reason?: 'no-rules' }> {
+export async function resolveCard($: EngineInterface): Promise<{ text: string | undefined; source: 'user' | 'shipped' | 'none'; home: string | undefined; reason?: 'no-rules' | 'unreadable' }> {
   const home = await $.env.get('HOME')
   if (home !== undefined) {
-    const user = await $.fs.read(`${home}/.claude/rules/card.md`).then(stripTags, () => undefined)
-    if (user !== undefined) {
+    const file = `${home}/.claude/rules/card.md`
+    // A card that is there but cannot be read is not a missing card: say so, do not fall back.
+    if (await $.fs.exists(file).catch(() => false)) {
+      const user = await $.fs.read(file).then(stripTags, () => undefined)
+      if (user === undefined) return { text: undefined, source: 'none', home, reason: 'unreadable' }
       return hasRules(user) ? { text: user, source: 'user', home } : { text: undefined, source: 'none', home, reason: 'no-rules' }
     }
   }
@@ -82,11 +85,13 @@ async function loadCard($: EngineInterface): Promise<void> {
   const r = await resolveCard($)
   card = r.text
   // No home means no file to build, so no offer.
-  firstRun = r.source !== 'user' && r.reason !== 'no-rules' && r.home !== undefined
+  firstRun = r.source !== 'user' && r.reason === undefined && r.home !== undefined
   logDir = r.home === undefined ? undefined : `${r.home}/.claude/rules`
   if (r.home === undefined) $.ui.toast('rules: HOME is not set, using the shipped rules')
   if (r.reason === 'no-rules') {
     $.ui.status('rules: your card.md has no rules, none injected')
+  } else if (r.reason === 'unreadable') {
+    $.ui.status('rules: your card.md could not be read, none injected')
   } else if (card === undefined) {
     $.ui.toast(`rules: could not read ${$.plugin.root}/card.md, no rules injected`)
     $.ui.status('rules: card.md missing, no rules injected')
@@ -114,8 +119,13 @@ async function loadGuards($: EngineInterface): Promise<void> {
   guards = parseGuards('')
   const home = await $.env.get('HOME')
   if (home === undefined) return
-  const text = await $.fs.read(`${home}/.claude/rules/guards.json`).catch(() => undefined)
-  if (text === undefined) return
+  const file = `${home}/.claude/rules/guards.json`
+  if (!(await $.fs.exists(file).catch(() => false))) return
+  const text = await $.fs.read(file).catch(() => undefined)
+  if (text === undefined) {
+    $.ui.toast('rules: guards.json could not be read, so no guards are active')
+    return
+  }
   guards = parseGuards(text)
   if (guards.problem) $.ui.toast(`rules: guards.json: ${guards.problem}`)
   if (guards.enable.has('browser-chromium') && guards.browserPath === undefined) {

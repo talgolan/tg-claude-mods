@@ -21,6 +21,7 @@ function disk(on: On, files: Map<string, string>, writes: string[] = []) {
     const text = files.get(e.path) ?? (e.path.startsWith(`${HOME}/`) ? undefined : files.get(e.path.replace(/.*\//, '')))
     return text === undefined ? { deny: `ENOENT: ${e.path}` } : { value: text }
   })
+  on('fs.exists', (_, e) => ({ value: files.has(e.path) || (!e.path.startsWith(`${HOME}/`) && files.has(e.path.replace(/.*\//, ''))) }))
   on('fs.write', (_, e) => {
     writes.push(e.path)
     files.set(e.path.startsWith(`${HOME}/`) ? e.path : e.path.replace(/.*\//, ''), e.text)
@@ -149,6 +150,42 @@ test('U23 a user card with no rules injects nothing and says so', async ($, on) 
 
   expect(r.context ?? []).toEqual([])
   expect(status.some(s => s?.includes('has no rules'))).toBe(true)
+})
+
+// A file that is there but cannot be read: not the same as no file.
+function unreadable(on: On, path: string, others: Map<string, string>) {
+  on('fs.exists', (_, e) => ({ value: e.path === path || others.has(e.path.replace(/.*\//, '')) }))
+  on('fs.read', (_, e) => {
+    const text = e.path === path ? undefined : others.get(e.path.replace(/.*\//, ''))
+    return text === undefined ? { deny: `EACCES: ${e.path}` } : { value: text }
+  })
+}
+
+test('U25 a user card that exists but cannot be read injects nothing, says so, makes no offer', async ($, on) => {
+  const store = new Map<string, unknown>()
+  unreadable(on, USER_CARD, new Map([['card.md', CARD_MD]]))
+  engine(on, HOME, store)
+  const status: (string | undefined)[] = []
+  on('ui.status', (_, e) => { status.push(e.text); return { value: undefined } })
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context ?? []).toEqual([])
+  expect(status.some(s => s?.includes('could not be read'))).toBe(true)
+  expect(store.has('offered')).toBe(false)
+})
+
+test('G7 a guards.json that exists but cannot be read: no guards, one toast saying so', async ($, on) => {
+  unreadable(on, GUARDS, new Map([['card.md', CARD_MD]]))
+  engine(on)
+  const toasts = toastsOf(on)
+  on('tool.call', () => ({ result: {}, text: 'ok' }))
+  await $.session.start(START)
+
+  expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'playwright test' }))).toBeUndefined()
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toContain('guards.json could not be read')
 })
 
 test('U24 session start never writes the card or guards file', async ($, on) => {
