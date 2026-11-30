@@ -1,6 +1,7 @@
 # Building Claude Code mods: what we learned
 
 Lessons from building the `rules` mod (2026-10-27), on Claude Code 2.1.311.
+Section 11 was measured on 2.1.332.
 Every claim here was either read from this build's `claude-code.d.ts` or
 measured in a live session; each says which. The mod API is marked "early
 access" and may change between releases, so re-check anything marked *types*

@@ -10,6 +10,19 @@
 
 **Spec:** `mods/rules/docs/specs/2026-11-29-user-rules-design.md`
 
+**Status:** executed 2026-11-29 on branch `rules-user-configurable` (plugin 0.3.0). Where the build differs from the text below, the spec is the authority and these notes are the record.
+
+**Execution notes** (the plan text is left as written, so each line says what is true now):
+- The user card is `card.txt`, not `card.md`, wherever the plan says `~/.claude/rules/card.md`. Claude Code loads every `.md` under `~/.claude/rules/` by itself (measured), which would double the card. The shipped default stays `mods/rules/card.md`.
+- One hooks module and one matcher-less `session.start` hook only (measured with `claude plugin validate`). `tools.ts` exports `declareTools($)` and `serveTools(on)`, called from `register.ts`; it is not a second module.
+- The content checks in Task 7 live in `mods/rules/checks/commands.spec.ts` and run with `bun test mods/rules/checks`: a plugin test module can import only code files, and the engine scans `tests/`.
+- Task 4: the first-run offer is shown once ever. A mod cannot see a decline, so the "declined" flag in the spec became an `offered` flag set when the offer is shown (author accepted).
+- A registered tool must answer `{ result: <string>, text }`; the plan's `{ result: {} }` is refused by the engine. The scan tool also has a `tool.check` hook that answers `ask`, so the engine asks the person first.
+- Task 6 details: a malformed tag is ` [` plus a non-space with no closing `]`; a path is `~/…` or `/seg/seg…`, never a word with `:`; the plan's bad-card example was self-contradictory and the test uses rules 1, 2, 4, 5, 6. `hasRules` needs digits, a dot and a space.
+- `resolveCard` returns an optional `reason` (`no-rules` or `unreadable`); `firstRun` is false for either, and when `HOME` is unset.
+- A review by a fresh `claude-opus-5-5` agent added fixes beyond the plan: the scan filter (skill bodies, command wrappers, task notes), unreadable card or `guards.json`, the scan gate, `/rules:suggest` checking for a card first, and "applies from the next session" wording. The deferred minors (scan skips its own session, tail reads, no-rules and missing-rule findings, a reason per proposal) were fixed afterwards.
+- One ruling stands as the spec words it: an unknown guard name is dropped and named in a toast, and the known guards still apply.
+
 ## Global Constraints
 
 - User card path is `${HOME}/.claude/rules/card.md`; guards file `${HOME}/.claude/rules/guards.json` (`{ "enable": [...], "browserPath": "..." }`); log `${HOME}/.claude/rules/coverage.jsonl`. `HOME` comes from `$.env.get("HOME")` (literal name).

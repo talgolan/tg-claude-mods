@@ -1,6 +1,6 @@
 # Rules mod: user-owned rules, interview and suggestions
 
-Date: 2026-11-29. Status: open questions decided 2026-11-29, awaiting approval.
+Date: 2026-11-29. Status: implemented 2026-11-29, plugin 0.3.0.
 
 ## Intent
 

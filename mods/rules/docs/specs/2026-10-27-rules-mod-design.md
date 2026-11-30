@@ -2,6 +2,8 @@
 
 Status: approved by the user 2026-10-27. Next: implementation plan.
 
+> **Superseded in part (2026-11-29).** The card is no longer one fixed file in the plugin: the user's own rules live in `~/.claude/rules/card.txt`, the shipped `card.md` is a 12-rule fallback, and the two hard blocks are opt-in through `guards.json`. Injection, subagent and long-run cadence, and the coverage log are as written here. See `2026-11-29-user-rules-design.md`.
+
 ## Goal
 
 Keep the user's standing rules in front of the model all the time, so a rule is

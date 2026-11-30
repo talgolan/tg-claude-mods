@@ -1,6 +1,6 @@
 {
   "name": "tg-claude-mods",
   "owner": { "name": "Tal Golan" },
-  "description": "Claude Code mods by Tal Golan. Currently one mod: rules, a standing-rules card injected into every message.",
+  "description": "Claude Code mods by Tal Golan. Currently one mod: rules, a standing-rules card you own, injected into every message.",
   "plugins": [{ "name": "rules", "source": "./mods/rules" }]
 }
