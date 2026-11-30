@@ -149,6 +149,9 @@ That is how the author runs `rules`.
    only, not in `marketplace.json`; `plugin.json` wins if both are set.
 2. Run the three checks above.
 3. Merge to `main`.
+4. Tag the merge commit `<name>-v<version>` (for example `rules-v0.3.0`) and
+   push the tag. Claude Code does not read the tag; it records which commit
+   shipped which version. This repo makes tags only, not GitHub Releases.
 
 ### Layout
 
