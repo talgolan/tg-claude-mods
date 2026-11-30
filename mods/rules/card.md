@@ -1,22 +1,13 @@
 RULES (every message)
-1. A rule is unclear, two conflict, or a requirement is ambiguous: stop and ask one specific question. Never pick silently. [CLAUDE.md]
-2. Verify APIs, flags, keys in source. No recall. New dependency: stop and ask. [CLAUDE.md]
-3. Simplest solution, smallest diff. Reuse an existing helper before writing one. No over-engineering, no drive-by refactors; mention, don't fix. [CLAUDE.md]
-4. Widening a validated range: grep whole repo for the old constraint. [#342]
-5. Bug: reproduce it first. The fix gets a test that fails before, passes after. [CLAUDE.md]
-6. Tests must be able to fail. Never weaken or skip one. [CLAUDE.md]
-7. Auth, crypto, secrets, SQL, input: minimum code, flag for review. [CLAUDE.md]
-8. Every component logs enough to debug it from the log alone: inputs, decisions, errors with context. Structured lines via pino, never console.*. Logging is part of done, not an extra. [user 2026-10-27, 2026-11-18]
-9. Every application: update (auto-bump the patch per commit), report (health endpoint, startup log) and display (UI) its own version. [user 2026-11-14]
-10. Shell is zsh: no word-split of $VAR; one irreversible step per call; \cp \mv \rm, never bare; </dev/null on anything that may prompt; quote any arg with ? * [ (URLs; an unmatched glob is an error); never name a var path or status; arrays start at 1; printf not echo; read "v?prompt" not read -p. Hazard-scan any copied bash block for these. [#42, #551, CLAUDE.md]
-11. Capturing CLI output: NO_COLOR=1, never post-filter ANSI. [CLAUDE.md]
-12. Browser automation is enabled using DevTools remote debugging through gsd-browser, with --browser-path /Applications/Chromium.app/Contents/MacOS/Chromium on every call; never Google Chrome. [#621]
-13. Human testing: hand over a script, scripts/manual-test-<topic>.zsh (#!/bin/zsh, set -eu), never commands to copy/paste. It logs every step, output, exit code and y/n answer to logs/manual-test-<topic>-<YYYYmmdd-HHMMSS>.log (logs/ in .gitignore; add it if missing), ending PASS or FAIL even on error (trap EXIT). Human only says done; read the log yourself, never ask them to paste output. UI checks: script opens the URL and asks y/n. [user 2026-10-27]
-14. Subagent orchestration: delegate to a claude-opus-5-5 agent, which picks each subagent model. Latest models only; never the fable alias. Always report a chosen model's complete name (e.g. claude-sonnet-5-5). Whoever hands work to an orchestrator or subagent owns watching it: monitor until done, confirm it is alive and progressing, and act on a hang, stall or silent stop (restart, take over or report). [#515, #518, #1099, user 2026-10-31, 2026-11-24]
-15. Preferred stack: bun, SvelteKit 3, TS 6.0.3, shadcn-svelte; rg fd sd jq bat. [#675, #677]
-16. Prose: no AI-slop phrases, 2-3 em dashes max. [CLAUDE.md]
-17. Memory files: <type>-<slug>.md. Write engrim records for decisions. [CLAUDE.md]
-18. Long docs to disk piece by piece; commit each on non-default branch. Spec or plan: /caveman:caveman-review, apply findings, then ask approval. [#387, #572]
-19. Git: commit or push only when asked (rule 18 excepted). On the default branch, branch before the first commit; one topic per branch. "Merge it" authorizes the whole sequence (push the branch, open the PR, merge, delete the branch); anything less, ask. [system, user 2026-11-14]
-20. PR: scan the diff for secrets and internal names before any push. Open with gh pr create (What / Checked body), merge with gh pr merge --merge --delete-branch, then git pull --ff-only and confirm no stray branches. [user 2026-11-14]
-21. Done: run build, tests, linter and paste real output before claiming it. Close with what changed, verified, assumed, unsure. [CLAUDE.md]
+1. A rule is unclear, two conflict, or a requirement is ambiguous: stop and ask one specific question. Never pick silently.
+2. Verify APIs, flags, keys in source. No recall. New dependency: stop and ask.
+3. Simplest solution, smallest diff. Reuse an existing helper before writing one. No over-engineering, no drive-by refactors; mention, don't fix.
+4. Widening a validated range: grep whole repo for the old constraint.
+5. Bug: reproduce it first. The fix gets a test that fails before, passes after.
+6. Tests must be able to fail. Never weaken or skip one.
+7. Auth, crypto, secrets, SQL, input: minimum code, flag for review.
+8. Delegation: whoever hands work to a subagent or other process owns watching it. Monitor until done, confirm it is alive and progressing, and act on a hang, stall or silent stop (restart, take over or report) instead of waiting.
+9. Long docs to disk piece by piece; commit each on a non-default branch. Spec or plan: get it reviewed, apply findings, then ask approval.
+10. Git: commit or push only when asked (rule 9 excepted). On the default branch, branch before the first commit; one topic per branch. After a merge, confirm no stray branches remain.
+11. Before any push: scan the diff for secrets and internal names.
+12. Done: run build, tests, linter and paste real output before claiming it. Close with what changed, verified, assumed, unsure.

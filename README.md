@@ -8,43 +8,58 @@ mod that is ready to install. Licensed MIT.
 
 | Mod | Version | What it does |
 |---|---|---|
-| `rules` | 0.1.2 | Puts a card of standing rules in front of the model all the time, and blocks two things outright: browser automation and the `fable` model alias. |
+| `rules` | 0.3.0 | Keeps your own standing rules in front of the model on every message, helps you write them from the corrections you keep making, and never changes them without your yes. |
 
 ### rules
 
 Claude forgets rules that nothing triggers. `rules` does not wait for a
-trigger.
+trigger, and the rules are yours: the mod ships a short default set, you build
+your own by interview, and a plugin update never touches your file.
 
-- **Card on every user message.** `mods/rules/card.md` is injected as hidden
-  context on each prompt. The user never sees it, the model always does.
-- **Card for subagents.** A spawned subagent gets the card prepended to its
-  prompt, because it does not inherit the parent's context.
-- **Card in long autonomous runs.** When no user message arrives, the card is
-  injected again once 40,000 characters of tool results have come in since the
-  loop's last card.
-- **Hard blocks.** A Bash command that runs `gsd-browser`, `playwright`,
-  `puppeteer` or `chrome-devtools` (also through `bunx` or `npx`) is denied
-  before it runs, and so is spawning a subagent with `model: fable`. These two
-  are fixed in `mods/rules/hooks/register.ts`. One exception: `gsd-browser` is
-  allowed when the same command passes
-  `--browser-path /Applications/Chromium.app/Contents/MacOS/Chromium` (exact
-  path, on every call). Google Chrome stays out: an admin policy disables its
-  remote debugging.
-- **Loud failure.** If `card.md` cannot be read, the mod shows a toast and a
-  status line, and injects nothing. The hard blocks keep working.
-- **Coverage log.** `mods/rules/coverage.jsonl` records each card injection and
-  each turn, newest 2,000 lines. A toast appears when a loop ends without ever
-  having seen the card.
+- **Your rules, in a file you own.** `~/.claude/rules/card.txt`: a header
+  line, then one numbered rule per line (`1. Ask first.`), with an optional
+  trailing `[source]` tag that is stripped before injection. The name ends in
+  `.txt` on purpose: Claude Code loads every `.md` under `~/.claude/rules/` by
+  itself, which would put the card in context twice. Until the file exists, the
+  12 general rules in `mods/rules/card.md` apply.
+- **Where the card goes.** Into every user message as hidden context, into a
+  spawned subagent's prompt, and again in a long autonomous run once 40,000
+  characters of tool results have come in since the loop's last card.
+- **First run.** With no card file, the mod tells you once to run
+  `/rules:init`. A card file that exists but cannot be read, or has no numbered
+  rules, injects nothing and says so on the status line. It never falls back
+  to the defaults silently.
+- **Commands.**
+  - `/rules:init`: asks what work you mostly do, optionally scans your recent
+    sessions for corrections, then builds your card.
+  - `/rules:suggest [N]`: proposes rules from your N newest sessions (default
+    5), from every project, only after you say yes.
+  - `/rules:audit`: checks the card for numbering, duplicates, paths that do
+    not exist, clarity, relevance and size.
+  - `/rules:help`: explains the mod.
+- **Approval.** No rule in your card is added, changed or removed without your
+  yes to that exact change. Each change is asked on its own, the whole card is
+  shown before the write, and an existing file is copied to
+  `card.txt.bak-<stamp>` first. The scan tool makes Claude Code ask you before
+  it reads your sessions. A new card applies from your next session, or right
+  after `/reload-plugins`.
+- **Optional hard blocks.** Off by default. `~/.claude/rules/guards.json`:
+  `{ "enable": ["no-fable", "browser-chromium"], "browserPath": "/path/to/Chromium" }`.
+  `no-fable` denies spawning a subagent with `model: fable`.
+  `browser-chromium` denies `playwright`, `puppeteer` and `chrome-devtools`
+  (also through `bunx` or `npx`), and `gsd-browser` unless the same command
+  passes `--browser-path <browserPath>`.
+- **Coverage log.** `~/.claude/rules/coverage.jsonl` records each card
+  injection and each turn, newest 2,000 lines. A toast appears when a loop ends
+  without ever having seen the card.
 
-**The card is Tal's own rules.** It holds 29 rules about shell habits, the
-preferred stack, testing, and how to report work, and the bracketed tags after
-each rule point at Tal's memory records. The tags are stripped before
-injection. If you install this mod you get those rules. To use your own, fork
-the repo and rewrite `mods/rules/card.md` (one rule per line, optional trailing
-`[source]` tag), and change the two blocks in `register.ts` if you do not want
-them.
+**What leaves your machine.** Only after you agree to a scan: your own typed
+messages from your recent sessions, from every project, go to the model you
+are using. Tool results, hook-injected text and skill bodies are filtered out
+before that.
 
-Design: `mods/rules/docs/specs/2026-10-27-rules-mod-design.md`.
+Design: `mods/rules/docs/specs/2026-11-29-user-rules-design.md` (current);
+the first design, `2026-10-27-rules-mod-design.md`, is history.
 
 ## Installing
 
@@ -121,6 +136,9 @@ tsc -p mods/<name>
 claude plugin test mods/<name>
 ```
 
+The `rules` mod also has checks that read its markdown files, which a plugin
+test module cannot import: `bun test mods/rules/checks`.
+
 A marketplace added by folder path (`claude plugin marketplace add <path>`) is
 read in place, so edits show after `/reload-plugins` with no version bump.
 That is how the author runs `rules`.
@@ -143,8 +161,10 @@ mods/<name>/
   .claude-plugin/icon.png         listing icon
   hooks/hooks.json                { "modules": ["./register.ts"] }
   hooks/register.ts               the hooks module
+  commands/*.md                    slash commands, typed as /<mod>:<file>
   types/index.d.ts                $.state contract, if the mod keeps state
   tests/                          *.test.ts, run by `claude plugin test`
+  checks/                         bun-only checks (read files a test module cannot import)
   scripts/                        manual test script for live checks
   docs/specs/, docs/plans/        design and implementation plan
 ```

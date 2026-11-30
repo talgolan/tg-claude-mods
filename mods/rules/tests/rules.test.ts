@@ -8,18 +8,37 @@ const CARD_MD = 'RULES\n1. Ask. [CLAUDE.md]\n'
 const CARD = 'RULES\n1. Ask.'
 
 // An in-memory disk under `$.fs`: a path missing from the map rejects, as a missing file does.
-function disk(on: On, files: Map<string, string>) {
+// A key with a slash matches the exact path. A bare key matches by basename, but never for a
+// path under the test's home, so a user card and a shipped card can both be named card.md.
+const HOME = '/home/u'
+const USER_CARD = `${HOME}/.claude/rules/card.txt`
+const LOG = `${HOME}/.claude/rules/coverage.jsonl`
+const GUARDS = `${HOME}/.claude/rules/guards.json`
+const CHROMIUM = '/Applications/Chromium.app/Contents/MacOS/Chromium'
+const GUARDS_ON = JSON.stringify({ enable: ['no-fable', 'browser-chromium'], browserPath: CHROMIUM })
+function disk(on: On, files: Map<string, string>, writes: string[] = []) {
   on('fs.read', (_, e) => {
-    const text = files.get(e.path.replace(/.*\//, ''))
+    const text = files.get(e.path) ?? (e.path.startsWith(`${HOME}/`) ? undefined : files.get(e.path.replace(/.*\//, '')))
     return text === undefined ? { deny: `ENOENT: ${e.path}` } : { value: text }
   })
+  on('fs.exists', (_, e) => ({ value: files.has(e.path) || (!e.path.startsWith(`${HOME}/`) && files.has(e.path.replace(/.*\//, ''))) }))
   on('fs.write', (_, e) => {
-    files.set(e.path.replace(/.*\//, ''), e.text)
+    writes.push(e.path)
+    files.set(e.path.startsWith(`${HOME}/`) ? e.path : e.path.replace(/.*\//, ''), e.text)
     return { value: undefined }
   })
 }
 
-function engine(on: On) {
+// `home` null stands for HOME unset.
+// The store starts with the first-run offer already shown, so tests that are not about the offer see a bare card.
+function engine(on: On, home: string | null = HOME, store = new Map<string, unknown>([['offered', true]])) {
+  on('env.get', () => ({ value: home ?? undefined }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__rules__${e.name}` } }))
+  on('store.get', (_, e) => ({ value: store.get(e.key) }))
+  on('store.set', (_, e) => {
+    store.set(e.key, e.value)
+    return { value: undefined }
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
 }
@@ -86,6 +105,232 @@ test('U17 missing card is loud', async ($, on) => {
   expect(status).toEqual(['rules: card.md missing, no rules injected'])
 })
 
+test('U20 user card wins over the shipped card', async ($, on) => {
+  disk(on, new Map([[USER_CARD, 'RULES\n1. Mine.\n'], ['card.md', CARD_MD]]))
+  engine(on)
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context).toEqual(['RULES\n1. Mine.'])
+})
+
+test('U21 missing user card falls back to the shipped card', async ($, on) => {
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on)
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context).toEqual([CARD])
+})
+
+test('U22 HOME unset: shipped card, one toast naming HOME', async ($, on) => {
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on, null)
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context).toEqual([CARD])
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toContain('HOME')
+})
+
+test('U23 a user card with no rules injects nothing and says so', async ($, on) => {
+  disk(on, new Map([[USER_CARD, 'RULES\n'], ['card.md', CARD_MD]]))
+  engine(on)
+  const status: (string | undefined)[] = []
+  on('ui.status', (_, e) => { status.push(e.text); return { value: undefined } })
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context ?? []).toEqual([])
+  expect(status.some(s => s?.includes('has no rules'))).toBe(true)
+})
+
+// A file that is there but cannot be read: not the same as no file.
+function unreadable(on: On, path: string, others: Map<string, string>) {
+  on('fs.exists', (_, e) => ({ value: e.path === path || others.has(e.path.replace(/.*\//, '')) }))
+  on('fs.read', (_, e) => {
+    const text = e.path === path ? undefined : others.get(e.path.replace(/.*\//, ''))
+    return text === undefined ? { deny: `EACCES: ${e.path}` } : { value: text }
+  })
+}
+
+test('U25 a user card that exists but cannot be read injects nothing, says so, makes no offer', async ($, on) => {
+  const store = new Map<string, unknown>()
+  unreadable(on, USER_CARD, new Map([['card.md', CARD_MD]]))
+  engine(on, HOME, store)
+  const status: (string | undefined)[] = []
+  on('ui.status', (_, e) => { status.push(e.text); return { value: undefined } })
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context ?? []).toEqual([])
+  expect(status.some(s => s?.includes('could not be read'))).toBe(true)
+  expect(store.has('offered')).toBe(false)
+})
+
+test('G7 a guards.json that exists but cannot be read: no guards, one toast saying so', async ($, on) => {
+  unreadable(on, GUARDS, new Map([['card.md', CARD_MD]]))
+  engine(on)
+  const toasts = toastsOf(on)
+  on('tool.call', () => ({ result: {}, text: 'ok' }))
+  await $.session.start(START)
+
+  expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'playwright test' }))).toBeUndefined()
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toContain('guards.json could not be read')
+})
+
+test('U24 session start never writes the card or guards file', async ($, on) => {
+  const writes: string[] = []
+  disk(on, new Map([[USER_CARD, 'RULES\n1. Mine.\n'], ['card.md', CARD_MD]]), writes)
+  engine(on)
+  await $.session.start(START)
+
+  expect(writes.filter(p => /card\.md$|guards\.json$/.test(p))).toEqual([])
+})
+
+test('U24b an ignored offer and a reload leave the user card and guards file untouched', async ($, on) => {
+  const writes: string[] = []
+  const files = new Map([[USER_CARD, 'RULES\n1. Mine.\n'], [GUARDS, GUARDS_ON], ['card.md', CARD_MD]])
+  disk(on, files, writes)
+  engine(on, HOME, new Map())
+  await $.session.start(START)
+  await $.prompt.submit(SUBMIT)
+  await $.prompt.submit(SUBMIT)
+
+  expect(writes.filter(p => /card\.txt$|guards\.json$/.test(p))).toEqual([])
+  expect(files.get(USER_CARD)).toBe('RULES\n1. Mine.\n')
+})
+
+test('U24c a plugin update replaces the shipped card and leaves the user card byte-equal', async ($, on) => {
+  const writes: string[] = []
+  const files = new Map([[USER_CARD, 'RULES\n1. Mine.\n'], ['card.md', CARD_MD]])
+  disk(on, files, writes)
+  engine(on)
+  await $.session.start(START)
+  files.set('card.md', 'RULES\n1. A new shipped rule.\n')
+  await $.session.start(START)
+
+  expect(files.get(USER_CARD)).toBe('RULES\n1. Mine.\n')
+  expect(writes.filter(p => /card\.txt$|guards\.json$/.test(p))).toEqual([])
+  expect((await $.prompt.submit(SUBMIT)).context).toEqual(['RULES\n1. Mine.'])
+})
+
+const OFFER = 'rules: this user has no rules file of their own yet. Tell them once, in one sentence, that /rules:init builds one by interview and /rules:help explains the mod. Do not start the interview unless they ask.'
+
+function toastsOf(on: On) {
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
+  return toasts
+}
+
+test('F1 first run: the offer rides on the first prompt once, one toast', async ($, on) => {
+  const store = new Map<string, unknown>()
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on, HOME, store)
+  const toasts = toastsOf(on)
+  await $.session.start(START)
+
+  const first = await $.prompt.submit(SUBMIT)
+  const second = await $.prompt.submit(SUBMIT)
+
+  expect(first.context).toEqual([CARD, OFFER])
+  expect(second.context).toEqual([CARD])
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toContain('/rules:init')
+  expect(store.get('offered')).toBe(true)
+})
+
+test('F2 offer already shown: no offer, no toast', async ($, on) => {
+  disk(on, new Map([['card.md', CARD_MD]]))
+  engine(on)
+  const toasts = toastsOf(on)
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context).toEqual([CARD])
+  expect(toasts).toEqual([])
+})
+
+test('F3 user card present: no offer and the flag stays unset', async ($, on) => {
+  const store = new Map<string, unknown>()
+  disk(on, new Map([[USER_CARD, 'RULES\n1. Mine.\n'], ['card.md', CARD_MD]]))
+  engine(on, HOME, store)
+  await $.session.start(START)
+
+  const r = await $.prompt.submit(SUBMIT)
+
+  expect(r.context).toEqual(['RULES\n1. Mine.'])
+  expect(store.has('offered')).toBe(false)
+})
+
+test('F4 shipped defaults changed: one toast, version stored; nothing with a user card', async ($, on) => {
+  const store = new Map<string, unknown>([['offered', true], ['shippedVersion', '0.2.0']])
+  disk(on, new Map([['card.md', CARD_MD], ['plugin.json', '{"version":"0.3.0"}']]))
+  engine(on, HOME, store)
+  const toasts = toastsOf(on)
+  await $.session.start(START)
+
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toContain('0.3.0')
+  expect(toasts[0]).toContain('/rules:init')
+  expect(store.get('shippedVersion')).toBe('0.3.0')
+})
+
+test('F4b first ever run stores the version without a toast; a user card is never told', async ($, on) => {
+  const empty = new Map<string, unknown>([['offered', true]])
+  disk(on, new Map([['card.md', CARD_MD], ['plugin.json', '{"version":"0.3.0"}']]))
+  engine(on, HOME, empty)
+  const toasts = toastsOf(on)
+  await $.session.start(START)
+  expect(toasts).toEqual([])
+  expect(empty.get('shippedVersion')).toBe('0.3.0')
+})
+
+test('F4c a user card is never told about shipped changes', async ($, on) => {
+  const store = new Map<string, unknown>([['offered', true], ['shippedVersion', '0.2.0']])
+  disk(on, new Map([[USER_CARD, 'RULES\n1. Mine.\n'], ['card.md', CARD_MD], ['plugin.json', '{"version":"0.3.0"}']]))
+  engine(on, HOME, store)
+  const toasts = toastsOf(on)
+  await $.session.start(START)
+
+  expect(toasts).toEqual([])
+  expect(store.get('shippedVersion')).toBe('0.2.0')
+})
+
+test('F5 the log lives in the user folder', async ($, on) => {
+  const writes: string[] = []
+  on('clock.now', () => ({ value: T0 }))
+  disk(on, new Map([['card.md', CARD_MD]]), writes)
+  engine(on)
+  await $.session.start(START)
+  await $.prompt.submit(SUBMIT)
+
+  expect(writes).toContain(LOG)
+})
+
+test('F5b without HOME the log stays in the plugin root', async ($, on) => {
+  const writes: string[] = []
+  on('clock.now', () => ({ value: T0 }))
+  disk(on, new Map([['card.md', CARD_MD]]), writes)
+  engine(on, null)
+  await $.session.start(START)
+  await $.prompt.submit(SUBMIT)
+
+  const log = writes.find(p => p.endsWith('coverage.jsonl'))
+  expect(log).toBeDefined()
+  expect(log).not.toContain('/home/u/')
+})
+
 // Engine stand-ins for tool calls and spawns. `size` is the next result's text length.
 function tools(on: On) {
   const box = { size: 10, deny: false, spawned: [] as string[], toasts: [] as string[] }
@@ -102,8 +347,10 @@ function tools(on: On) {
   return box
 }
 
-async function ready($: Engine, on: On) {
-  disk(on, new Map([['card.md', CARD_MD]]))
+async function ready($: Engine, on: On, guards?: string) {
+  const files = new Map([['card.md', CARD_MD]])
+  if (guards !== undefined) files.set(GUARDS, guards)
+  disk(on, files)
   engine(on)
   const box = tools(on)
   await $.session.start(START)
@@ -228,8 +475,8 @@ test('U16 count read from state survives a reload', async ($, on) => {
   expect(hasCard(crossing)).toBe(true)
 })
 
-const BROWSER_DENY = 'rules 12: browser automation runs only through gsd-browser with --browser-path /Applications/Chromium.app/Contents/MacOS/Chromium on every call; never Google Chrome, playwright, puppeteer or chrome-devtools.'
-const FABLE_DENY = 'rules 14: never the fable alias. Use model opus or sonnet.'
+const BROWSER_DENY = `browser automation runs only through gsd-browser with --browser-path ${CHROMIUM} on every call; never another browser tool.`
+const FABLE_DENY = 'the fable model alias is blocked by your guards.json.'
 
 // Records whether the engine stand-in ran, so a deny is shown to stop the call.
 function bash(on: On) {
@@ -259,7 +506,6 @@ const BLOCKED = [
   'gsd-browser --browser-path /Applications/Chromium.app/Contents/MacOS/Chromium navigate x && playwright test',
   'gsd-browser navigate --browser-path',
 ]
-const CHROMIUM = '/Applications/Chromium.app/Contents/MacOS/Chromium'
 const ALLOWED = [
   'bun run build',
   'rg playwright src/',
@@ -272,7 +518,7 @@ const ALLOWED = [
 ]
 
 test('U9 browser commands are denied before they run', async ($, on) => {
-  disk(on, new Map([['card.md', CARD_MD]]))
+  disk(on, new Map([['card.md', CARD_MD], [GUARDS, GUARDS_ON]]))
   engine(on)
   const ran = bash(on)
   await $.session.start(START)
@@ -285,7 +531,7 @@ test('U9 browser commands are denied before they run', async ($, on) => {
 })
 
 test('U10 other commands pass', async ($, on) => {
-  disk(on, new Map([['card.md', CARD_MD]]))
+  disk(on, new Map([['card.md', CARD_MD], [GUARDS, GUARDS_ON]]))
   engine(on)
   const ran = bash(on)
   await $.session.start(START)
@@ -296,7 +542,7 @@ test('U10 other commands pass', async ($, on) => {
 })
 
 test('U17b browser block holds with card.md missing', async ($, on) => {
-  disk(on, new Map())
+  disk(on, new Map([[GUARDS, GUARDS_ON]]))
   engine(on)
   const ran = bash(on)
   await $.session.start(START)
@@ -308,7 +554,7 @@ test('U17b browser block holds with card.md missing', async ($, on) => {
 })
 
 test('U11 fable spawn denied, U12 opus passes', async ($, on) => {
-  const box = await ready($, on)
+  const box = await ready($, on, GUARDS_ON)
 
   // Measured: a test's $.agent.spawn resolves { deny } rather than rejecting.
   const fable = await $.agent.spawn({ ...SPAWN, model: 'fable' })
@@ -317,6 +563,61 @@ test('U11 fable spawn denied, U12 opus passes', async ($, on) => {
 
   expect(box.spawned.length).toBe(1)
   expect(opus.agentId).toBe('a1')
+})
+
+const denyOf = (r: unknown) => (r as { deny?: string }).deny
+
+test('G1 no guards.json: nothing is blocked', async ($, on) => {
+  await ready($, on)
+
+  expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'playwright test' }))).toBeUndefined()
+  expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'gsd-browser open x' }))).toBeUndefined()
+  expect((await $.agent.spawn({ ...SPAWN, model: 'fable' })).agentId).toBe('a1')
+})
+
+test('G2 no-fable on: fable denied, sonnet passes, browser guard stays off', async ($, on) => {
+  await ready($, on, JSON.stringify({ enable: ['no-fable'] }))
+
+  expect(await $.agent.spawn({ ...SPAWN, model: 'fable' })).toEqual({ deny: FABLE_DENY })
+  expect((await $.agent.spawn({ ...SPAWN, model: 'sonnet' })).agentId).toBe('a1')
+  expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'playwright test' }))).toBeUndefined()
+})
+
+test('G3 browser-chromium with a browserPath uses that path', async ($, on) => {
+  await ready($, on, JSON.stringify({ enable: ['browser-chromium'], browserPath: '/p/Chromium' }))
+  const deny = 'browser automation runs only through gsd-browser with --browser-path /p/Chromium on every call; never another browser tool.'
+
+  expect(await $.tool.call({ tool: 'Bash', command: 'playwright test' })).toEqual({ deny })
+  expect(await $.tool.call({ tool: 'Bash', command: 'gsd-browser open x' })).toEqual({ deny })
+  expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'gsd-browser open x --browser-path /p/Chromium' }))).toBeUndefined()
+})
+
+test('G4 browser-chromium without a browserPath stays off and toasts once', async ($, on) => {
+  const box = await ready($, on, JSON.stringify({ enable: ['browser-chromium'] }))
+
+  expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'playwright test' }))).toBeUndefined()
+  expect(box.toasts.length).toBe(1)
+  expect(box.toasts[0]).toContain('browserPath')
+})
+
+test('G5 invalid guards.json: no guards, one toast', async ($, on) => {
+  const box = await ready($, on, 'not json')
+
+  expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'playwright test' }))).toBeUndefined()
+  expect((await $.agent.spawn({ ...SPAWN, model: 'fable' })).agentId).toBe('a1')
+  expect(box.toasts.length).toBe(1)
+})
+
+test('G6 deny text carries no rule number', async ($, on) => {
+  await ready($, on, GUARDS_ON)
+
+  const browser = denyOf(await $.tool.call({ tool: 'Bash', command: 'playwright test' }))
+  const fable = denyOf(await $.agent.spawn({ ...SPAWN, model: 'fable' }))
+
+  expect(browser).toBeDefined()
+  expect(fable).toBeDefined()
+  expect(browser).not.toMatch(/\brules? \d+/i)
+  expect(fable).not.toMatch(/\brules? \d+/i)
 })
 
 test('U9b guard handler fails closed', () => {
@@ -332,7 +633,7 @@ const T0 = Date.UTC(2026, 9, 27, 12, 0, 0) // 2026-10-27T12:00:00.000Z
 
 async function logged($: Engine, on: On, log?: string) {
   const files = new Map([['card.md', CARD_MD]])
-  if (log !== undefined) files.set('coverage.jsonl', log)
+  if (log !== undefined) files.set(LOG, log)
   on('clock.now', () => ({ value: T0 }))
   disk(on, files)
   engine(on)
@@ -340,7 +641,7 @@ async function logged($: Engine, on: On, log?: string) {
   on('turn.complete', () => ({ text: '' }))
   const box = tools(on)
   await $.session.start(START)
-  const lines = () => (files.get('coverage.jsonl') ?? '').split('\n').filter(Boolean).map(l => JSON.parse(l))
+  const lines = () => (files.get(LOG) ?? '').split('\n').filter(Boolean).map(l => JSON.parse(l))
   return { box, files, lines }
 }
 
@@ -403,7 +704,7 @@ test('U15b first write with no file, Focus 5 end with no start heard', async ($,
 
   await $.turn.complete(end('t4', 'a4'))
 
-  expect(files.get('coverage.jsonl')?.split('\n')).toEqual([
+  expect(files.get(LOG)?.split('\n')).toEqual([
     '{"t":"2026-10-27T12:00:00.000Z","event":"turn","loop":"a4","turnId":"t4","card":false,"callsBeforeCard":0,"uncovered":true}',
     '',
   ])
